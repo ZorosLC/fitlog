@@ -174,6 +174,7 @@ function exGuide(e) {
       ${e.s.length ? `<div><i class="lg s"></i><b>Also works:</b> ${muscleList(e.s)}</div>` : ''}
       <div class="muted small">Equipment: ${e.eq}${e.c ? ' · Compound lift' : ''}</div>
     </div>
+    <a class="btn block video" href="https://www.youtube.com/results?search_query=${encodeURIComponent(`how to do ${e.n} exercise proper form`)}" target="_blank" rel="noopener">▶ Watch a video demo</a>
     <h4>How to do it</h4>
     <ol class="steps">${e.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
     ${e.tip ? `<p class="tip"><b>Tip:</b> ${esc(e.tip)}</p>` : ''}`;
@@ -394,8 +395,8 @@ const VIEWS = {
         : `<p class="muted">No workout logged today.</p><button class="btn primary" data-act="go" data-tab="workout">Start a workout</button>`}
     </section>
     <section class="card">
-      <h2>Body weight</h2>
-      ${lw ? `<p>Latest: <b>${lw.value} ${s.unit}</b> <span class="muted small">(${fmtDate(lw.date)})</span></p>` : ''}
+      <div class="head"><h2>Body weight</h2><button class="btn sm" data-act="weightHistory">History${S.weights.length ? ` (${S.weights.length})` : ''}</button></div>
+      ${lw ? `<p>Latest: <b>${lw.value} ${s.unit}</b> <span class="muted small">(${fmtDate(lw.date)})${weightChange()}</span></p>` : ''}
       <form data-form="weight" class="row">
         <input name="w" type="number" step="0.1" inputmode="decimal" placeholder="Today's weight (${s.unit})" required>
         <button class="btn primary">Save</button>
@@ -565,13 +566,66 @@ function toast(msg) {
 }
 const commit = () => { save(); render(); };
 
+function showSheet(title, html, keepScroll) {
+  const panel = $('.sheet-panel'), top = panel.scrollTop;
+  $('#sheetTitle').textContent = title;
+  $('#sheetBody').innerHTML = html;
+  $('#sheet').hidden = false;
+  panel.scrollTop = keepScroll ? top : 0;
+  document.body.classList.add('noscroll');
+}
 function openSheet(name) {
   const e = info(name); if (!e) return;
-  $('#sheetTitle').textContent = e.n;
-  $('#sheetBody').innerHTML = `<div class="muted small">${e.g}</div>${exGuide(e)}`;
-  $('#sheet').hidden = false;
-  $('.sheet-panel').scrollTop = 0;
-  document.body.classList.add('noscroll');
+  showSheet(e.n, `<div class="muted small">${e.g}</div>${exGuide(e)}${exHistory(e.n)}`);
+}
+function exHistory(name) {
+  const n = name.toLowerCase(), rows = [];
+  for (let k = S.workouts.length - 1; k >= 0 && rows.length < 6; k--) {
+    const e = S.workouts[k].exercises.find(x => x.name.toLowerCase() === n);
+    if (e) rows.push(`<div class="item"><span class="muted small">${fmtDate(S.workouts[k].date)}</span><span class="small">${e.sets.map(fmtSet).join(', ')}</span></div>`);
+  }
+  return rows.length ? `<h4>Your recent sets</h4>${rows.join('')}` : '';
+}
+function weightChange() {
+  const ws = S.weights; if (ws.length < 2) return '';
+  const d = r1(ws[ws.length - 1].value - ws[ws.length - 2].value);
+  return d ? ` · ${d > 0 ? '+' : ''}${d} since last` : ' · no change';
+}
+function weightSheet(keepScroll) {
+  const u = S.settings.unit, ws = S.weights;
+  let summary = '';
+  if (ws.length > 1) {
+    const vals = ws.map(w => w.value), total = r1(ws[ws.length - 1].value - ws[0].value);
+    summary = `<div class="stats">
+      <div><span class="muted small">Change</span><b>${total > 0 ? '+' : ''}${total} ${u}</b><span class="muted small">since ${shortDate(ws[0].date)}</span></div>
+      <div><span class="muted small">Lowest</span><b>${Math.min(...vals)} ${u}</b></div>
+      <div><span class="muted small">Highest</span><b>${Math.max(...vals)} ${u}</b></div>
+    </div>`;
+  }
+  const rows = [...ws].reverse().map((w, i, arr) => {
+    const prev = arr[i + 1], d = prev ? r1(w.value - prev.value) : null;
+    return `<div class="item">
+      <div><b>${w.value} ${u}</b>${d ? ` <span class="muted small">${d > 0 ? '+' : ''}${d}</span>` : ''}<div class="muted small">${fmtDate(w.date)}</div></div>
+      <button class="icon" data-act="delWeight" data-date="${w.date}" aria-label="Delete entry">✕</button>
+    </div>`;
+  }).join('');
+  showSheet('Weight history', `
+    ${ws.length > 1 ? lineChart(ws.slice(-120).map(w => ({ x: w.date, y: w.value }))) : ''}
+    ${summary}
+    <h4>Add or correct an entry</h4>
+    <form data-form="pastWeight" class="row">
+      <input name="d" type="date" max="${todayStr()}" value="${todayStr()}" required aria-label="Date">
+      <input name="w" type="number" step="0.1" inputmode="decimal" placeholder="${u}" required aria-label="Weight">
+      <button class="btn primary">Save</button>
+    </form>
+    <h4>All entries</h4>
+    ${rows || '<p class="muted">No entries yet.</p>'}`, keepScroll);
+}
+function saveWeight(date, v) {
+  S.weights = S.weights.filter(x => x.date !== date);
+  S.weights.push({ date, value: v });
+  S.weights.sort((a, b) => a.date.localeCompare(b.date));
+  commit();
 }
 function closeSheet() { $('#sheet').hidden = true; document.body.classList.remove('noscroll'); }
 
@@ -593,6 +647,11 @@ const ACTS = {
   wgo: el => wgo({ v: el.dataset.v }),
   info: (el, e) => { e.stopPropagation(); openSheet(el.dataset.ex); },
   closeSheet: () => closeSheet(),
+  weightHistory: () => weightSheet(),
+  delWeight: el => {
+    if (!confirm(`Delete the entry for ${fmtDate(el.dataset.date)}?`)) return;
+    S.weights = S.weights.filter(w => w.date !== el.dataset.date); commit(); weightSheet(true);
+  },
 
   startEmpty: () => startWorkout('Workout', []),
   openPlan: el => wgo({ v: 'plan', id: el.dataset.id }),
@@ -710,11 +769,13 @@ const ACTS = {
 const FORMS = {
   weight: f => {
     const v = num(f.elements.w.value); if (!v) return;
-    const d = todayStr();
-    S.weights = S.weights.filter(x => x.date !== d);
-    S.weights.push({ date: d, value: v });
-    S.weights.sort((a, b) => a.date.localeCompare(b.date));
-    commit(); toast('Weight saved');
+    saveWeight(todayStr(), v); toast('Weight saved');
+  },
+  pastWeight: f => {
+    const v = num(f.elements.w.value), d = f.elements.d.value;
+    if (!v || !d) return;
+    if (d > todayStr()) return toast('That date is in the future');
+    saveWeight(d, v); weightSheet(true); toast('Weight saved');
   },
   addEx: f => {
     const n = f.elements.ex.value.trim(); if (!n) return;

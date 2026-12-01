@@ -1,5 +1,5 @@
 // Network-first so updates show up right away; falls back to cache when offline.
-const CACHE = 'fitlog-v2';
+const CACHE = 'fitlog-v3';
 const ASSETS = ['./', './index.html', './styles.css', './exercises.js', './app.js', './manifest.json',
   './icons/icon.svg'];
 
