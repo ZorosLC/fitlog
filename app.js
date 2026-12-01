@@ -13,24 +13,47 @@ const shortDate = s => new Date(s + 'T12:00:00').toLocaleDateString(undefined, {
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = v => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
 const r1 = n => Math.round(n * 10) / 10;
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
+
+/* ---------- exercise library ---------- */
+const GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Legs', 'Glutes', 'Core'];
+const EQUIP = ['Barbell', 'Dumbbell', 'Cable', 'Machine', 'Kettlebell'];
+const MUSCLE_NAMES = {
+  chest: 'Chest', shoulders: 'Shoulders', 'rear-delts': 'Rear delts', biceps: 'Biceps', triceps: 'Triceps',
+  forearms: 'Forearms', abs: 'Abs', obliques: 'Obliques', traps: 'Traps', lats: 'Lats', 'lower-back': 'Lower back',
+  glutes: 'Glutes', quads: 'Quads', hamstrings: 'Hamstrings', calves: 'Calves',
+};
+const LIB = new Map(EXERCISES.map(e => [e.n.toLowerCase(), e]));
+const info = name => LIB.get(String(name).toLowerCase());
+const muscleList = keys => keys.map(k => MUSCLE_NAMES[k] || k).join(', ');
+function defaultsFor(name) {
+  const e = info(name);
+  if (!e) return { sets: 3, reps: '8-12' };
+  return { sets: e.c ? 4 : 3, reps: e.r || (e.c ? '6-10' : '10-15') };
+}
 
 /* ---------- state ---------- */
 const DEFAULT = {
-  settings: { cal: 2200, protein: 150, carbs: 220, fat: 70, unit: 'kg' },
-  exercises: ['Bench Press', 'Squat', 'Deadlift', 'Overhead Press', 'Barbell Row', 'Pull-up', 'Lat Pulldown',
-    'Incline Dumbbell Press', 'Dumbbell Curl', 'Tricep Pushdown', 'Leg Press', 'Romanian Deadlift', 'Lateral Raise', 'Leg Curl'],
-  routines: [],
+  settings: { cal: 2200, protein: 150, carbs: 220, fat: 70, unit: 'kg', equip: [...EQUIP] },
+  exercises: [], // custom exercise names (library names are always available)
+  plans: [],
   workouts: [],
   active: null,
   foods: [],
   weights: [],
 };
+function normalize(d) {
+  const s = { ...structuredClone(DEFAULT), ...d, settings: { ...DEFAULT.settings, ...(d.settings || {}) } };
+  // migrate v1 "routines" (list of names) to plans with sets/reps
+  if (Array.isArray(d.routines)) {
+    d.routines.forEach(r => s.plans.push({ id: r.id, name: r.name, items: r.exercises.map(ex => ({ ex, ...defaultsFor(ex) })) }));
+    delete s.routines;
+  }
+  return s;
+}
 function load() {
-  try {
-    const d = JSON.parse(localStorage.getItem(KEY));
-    if (d) return { ...structuredClone(DEFAULT), ...d, settings: { ...DEFAULT.settings, ...d.settings } };
-  } catch (e) { /* fall through */ }
+  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) return normalize(d); } catch (e) { /* fall through */ }
   return structuredClone(DEFAULT);
 }
 let S = load();
@@ -39,7 +62,10 @@ const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 let tab = 'today';
 let foodDate = todayStr();
 let progEx = null;
-let editing = null; // routine being edited
+let wv = { v: 'home' };          // workout sub-view: home | library | random | build | plan
+let draft = null;                // plan being built/edited
+let libGroup = 'Chest', pickGroup = 'Chest';
+const rnd = { groups: [], count: 5, items: [] };
 
 /* ---------- derived data ---------- */
 const dayTotals = date => S.foods.filter(f => f.date === date)
@@ -49,6 +75,8 @@ const volume = w => w.exercises.reduce((v, e) => v + e.sets.reduce((a, s) => a +
 const fmtSet = s => num(s.weight) ? `${s.weight}×${s.reps}` : `${s.reps} reps`;
 const e1rm = s => { const w = num(s.weight), r = num(s.reps); return !w || !r ? 0 : r === 1 ? w : w * (1 + r / 30); };
 const latestWeight = () => S.weights[S.weights.length - 1];
+const allExerciseNames = () => [...new Set([...EXERCISES.map(e => e.n), ...S.exercises])].sort((a, b) => a.localeCompare(b));
+const planGroups = items => [...new Set(items.map(it => info(it.ex)?.g).filter(Boolean))];
 
 function lastExercise(name) {
   const n = name.toLowerCase();
@@ -58,15 +86,18 @@ function lastExercise(name) {
   }
   return null;
 }
-function newExercise(name) {
+function newExercise(name, sets, reps) {
   const prev = lastExercise(name);
-  const sets = prev ? prev.sets.map(s => ({ weight: s.weight, reps: s.reps, done: false }))
-    : [0, 1, 2].map(() => ({ weight: '', reps: '', done: false }));
-  return { name, sets };
+  const count = sets || (prev ? prev.sets.length : 3);
+  const out = [];
+  for (let j = 0; j < count; j++) {
+    const ps = prev ? prev.sets[Math.min(j, prev.sets.length - 1)] : null;
+    out.push({ weight: ps ? ps.weight : '', reps: ps ? ps.reps : '', done: false });
+  }
+  return { name, target: reps ? `${count} × ${reps}` : '', reps: reps || '', sets: out };
 }
 function addKnown(names) {
-  names.forEach(n => { if (!S.exercises.some(x => x.toLowerCase() === n.toLowerCase())) S.exercises.push(n); });
-  S.exercises.sort((a, b) => a.localeCompare(b));
+  names.forEach(n => { if (!info(n) && !S.exercises.some(x => x.toLowerCase() === n.toLowerCase())) S.exercises.push(n); });
 }
 function recentFoods() {
   const m = new Map();
@@ -77,6 +108,80 @@ function defaultMeal() {
   const h = new Date().getHours();
   return h < 11 ? 'Breakfast' : h < 16 ? 'Lunch' : h < 21 ? 'Dinner' : 'Snack';
 }
+
+/* ---------- random workout ---------- */
+const equipOk = e => e.eq === 'Bodyweight' || S.settings.equip.includes(e.eq);
+function generate() {
+  const used = new Set(), picked = [];
+  let gi = 0;
+  for (let guard = 0; picked.length < rnd.count && guard < 200; guard++) {
+    const g = rnd.groups[gi++ % rnd.groups.length];
+    const avail = EXERCISES.filter(e => e.g === g && equipOk(e) && !used.has(e.n));
+    if (!avail.length) continue;
+    const firstForGroup = !picked.some(it => info(it.ex).g === g);
+    const compounds = avail.filter(e => e.c);
+    const e = pick(firstForGroup && compounds.length ? compounds : avail);
+    used.add(e.n);
+    picked.push({ ex: e.n, ...defaultsFor(e.n) });
+  }
+  // big compound lifts first, then isolation work
+  return picked.sort((a, b) => (info(b.ex).c ? 1 : 0) - (info(a.ex).c ? 1 : 0));
+}
+
+/* ---------- body map ---------- */
+const BODY_FRONT = [
+  ['circle cx="50" cy="15" r="10"'], ['rect x="45" y="24" width="10" height="8" rx="2"'],
+  ['ellipse cx="31" cy="41" rx="7" ry="8"', ['shoulders']], ['ellipse cx="69" cy="41" rx="7" ry="8"', ['shoulders']],
+  ['path d="M49 35 L38 37 Q33 44 37 52 Q44 56 49 53 Z"', ['chest']], ['path d="M51 35 L62 37 Q67 44 63 52 Q56 56 51 53 Z"', ['chest']],
+  ['ellipse cx="28" cy="60" rx="5" ry="10"', ['biceps']], ['ellipse cx="72" cy="60" rx="5" ry="10"', ['biceps']],
+  ['ellipse cx="25" cy="83" rx="4.5" ry="11"', ['forearms']], ['ellipse cx="75" cy="83" rx="4.5" ry="11"', ['forearms']],
+  ['circle cx="23" cy="99" r="3.5"'], ['circle cx="77" cy="99" r="3.5"'],
+  ['rect x="44" y="55" width="12" height="30" rx="4"', ['abs']],
+  ['path d="M38 55 L42.5 56 L42.5 84 L39 82 Q35.5 70 38 55 Z"', ['obliques']], ['path d="M62 55 L57.5 56 L57.5 84 L61 82 Q64.5 70 62 55 Z"', ['obliques']],
+  ['path d="M38 87 L62 87 L64 98 L50 104 L36 98 Z"'],
+  ['ellipse cx="42" cy="120" rx="7" ry="19"', ['quads']], ['ellipse cx="58" cy="120" rx="7" ry="19"', ['quads']],
+  ['ellipse cx="41" cy="159" rx="4.5" ry="14"', ['calves']], ['ellipse cx="59" cy="159" rx="4.5" ry="14"', ['calves']],
+  ['ellipse cx="41" cy="178" rx="4" ry="3"'], ['ellipse cx="59" cy="178" rx="4" ry="3"'],
+];
+const BODY_BACK = [
+  ['circle cx="50" cy="15" r="10"'], ['rect x="45" y="24" width="10" height="8" rx="2"'],
+  ['ellipse cx="31" cy="41" rx="7" ry="8"', ['shoulders', 'rear-delts']], ['ellipse cx="69" cy="41" rx="7" ry="8"', ['shoulders', 'rear-delts']],
+  ['path d="M38 45 L47 52 L47 74 L41 72 Q35 60 38 45 Z"', ['lats']], ['path d="M62 45 L53 52 L53 74 L59 72 Q65 60 62 45 Z"', ['lats']],
+  ['path d="M47 56 L53 56 L55 86 L45 86 Z"', ['lower-back']],
+  ['path d="M50 26 L39 36 L50 51 L61 36 Z"', ['traps']],
+  ['ellipse cx="28" cy="60" rx="5" ry="10"', ['triceps']], ['ellipse cx="72" cy="60" rx="5" ry="10"', ['triceps']],
+  ['ellipse cx="25" cy="83" rx="4.5" ry="11"', ['forearms']], ['ellipse cx="75" cy="83" rx="4.5" ry="11"', ['forearms']],
+  ['circle cx="23" cy="99" r="3.5"'], ['circle cx="77" cy="99" r="3.5"'],
+  ['ellipse cx="43.5" cy="95" rx="7" ry="9"', ['glutes']], ['ellipse cx="56.5" cy="95" rx="7" ry="9"', ['glutes']],
+  ['ellipse cx="42" cy="123" rx="6.5" ry="16"', ['hamstrings']], ['ellipse cx="58" cy="123" rx="6.5" ry="16"', ['hamstrings']],
+  ['ellipse cx="41" cy="157" rx="5.5" ry="13"', ['calves']], ['ellipse cx="59" cy="157" rx="5.5" ry="13"', ['calves']],
+  ['ellipse cx="41" cy="178" rx="4" ry="3"'], ['ellipse cx="59" cy="178" rx="4" ry="3"'],
+];
+function bodyMap(primary = [], secondary = []) {
+  const cls = keys => !keys ? 'mb' : keys.some(k => primary.includes(k)) ? 'mp' : keys.some(k => secondary.includes(k)) ? 'ms' : 'mb';
+  const draw = shapes => shapes.map(([el, keys]) => `<${el} class="${cls(keys)}"/>`).join('');
+  return `<svg class="body" viewBox="0 0 200 196" role="img" aria-label="Muscles worked">
+    <g>${draw(BODY_FRONT)}</g><g transform="translate(100 0)">${draw(BODY_BACK)}</g>
+    <text x="50" y="194" text-anchor="middle">Front</text><text x="150" y="194" text-anchor="middle">Back</text>
+  </svg>`;
+}
+const legend = '<div class="legend"><span><i class="lg p"></i>Main target</span><span><i class="lg s"></i>Also works</span></div>';
+
+function exGuide(e) {
+  return `${bodyMap(e.p, e.s)}
+    <div class="muscles">
+      <div><i class="lg p"></i><b>Target:</b> ${muscleList(e.p)}</div>
+      ${e.s.length ? `<div><i class="lg s"></i><b>Also works:</b> ${muscleList(e.s)}</div>` : ''}
+      <div class="muted small">Equipment: ${e.eq}${e.c ? ' · Compound lift' : ''}</div>
+    </div>
+    <h4>How to do it</h4>
+    <ol class="steps">${e.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+    ${e.tip ? `<p class="tip"><b>Tip:</b> ${esc(e.tip)}</p>` : ''}`;
+}
+const exMeta = name => { const e = info(name); return e ? `${muscleList(e.p)} · ${e.eq}` : 'Custom exercise'; };
+const infoBtn = name => `<button class="link" data-act="info" data-ex="${esc(name)}">${esc(name)} <span class="ib">ⓘ</span></button>`;
+const chips = (list, isOn, act) => `<div class="chips">${list.map(x =>
+  `<button class="chip ${isOn(x) ? 'on' : ''}" data-act="${act}" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
 
 /* ---------- UI pieces ---------- */
 function bar(label, val, target, unit = '') {
@@ -123,7 +228,151 @@ function barChart(days, target) {
   </svg>`;
 }
 
-/* ---------- views ---------- */
+/* ---------- workout sub-views ---------- */
+const WVIEWS = {
+  home() {
+    const u = S.settings.unit;
+    return `
+    <div class="tiles">
+      <button class="tile" data-act="wgo" data-v="random"><span class="ti">🎲</span>Random workout</button>
+      <button class="tile" data-act="newPlan"><span class="ti">＋</span>Build a plan</button>
+      <button class="tile" data-act="wgo" data-v="library"><span class="ti">📖</span>Exercise guide</button>
+    </div>
+    <section class="card">
+      <h2>My plans</h2>
+      ${S.plans.map(p => `
+        <div class="item clickable" data-act="openPlan" data-id="${p.id}">
+          <div><b>${esc(p.name)}</b><div class="muted small">${p.items.length} exercises · ${planGroups(p.items).join(', ') || 'Custom'}</div></div>
+          <button class="btn sm primary" data-act="startPlan" data-id="${p.id}">Start</button>
+        </div>`).join('')}
+      ${!S.plans.length ? '<p class="muted">No plans yet. Build one, or generate a random workout and save it.</p>' : ''}
+    </section>
+    <button class="btn block" data-act="startEmpty">Start an empty workout</button>
+    <section class="card">
+      <h2>History</h2>
+      ${S.workouts.length ? [...S.workouts].reverse().slice(0, 60).map(w => `
+        <details class="hist">
+          <summary><span>${fmtDate(w.date)}</span><b>${esc(w.name)}</b><span class="muted small">${setCount(w)} sets · ${Math.round(volume(w)).toLocaleString()} ${u}</span></summary>
+          ${w.exercises.map(e => `<div class="small"><b>${esc(e.name)}</b>: ${e.sets.map(fmtSet).join(', ')}</div>`).join('')}
+          <button class="btn sm danger" data-act="delWorkout" data-id="${w.id}">Delete</button>
+        </details>`).join('') : '<p class="muted">Finished workouts show up here.</p>'}
+    </section>`;
+  },
+
+  library() {
+    const list = EXERCISES.filter(e => e.g === libGroup);
+    return `
+    ${chips(GROUPS, g => g === libGroup, 'libGroup')}
+    <section class="card">
+      ${list.map(e => `
+        <div class="item clickable" data-act="info" data-ex="${esc(e.n)}">
+          <div><b>${esc(e.n)}</b><div class="muted small">${exMeta(e.n)}</div></div><span class="chev">›</span>
+        </div>`).join('')}
+    </section>`;
+  },
+
+  random() {
+    const eq = S.settings.equip;
+    return `
+    <section class="card">
+      <h3>Muscle groups</h3>
+      ${chips(GROUPS, g => rnd.groups.includes(g), 'rndGroup')}
+      <h3>Number of exercises</h3>
+      <div class="stepper">
+        <button class="btn sm" data-act="rndCount" data-n="-1" aria-label="Fewer">−</button>
+        <b>${rnd.count}</b>
+        <button class="btn sm" data-act="rndCount" data-n="1" aria-label="More">+</button>
+      </div>
+      <h3>Equipment I have</h3>
+      ${chips(EQUIP, x => eq.includes(x), 'equip')}
+      <p class="muted small">Bodyweight exercises are always included.</p>
+      <button class="btn primary block" data-act="generate">🎲 ${rnd.items.length ? 'Shuffle again' : 'Generate workout'}</button>
+    </section>
+    ${rnd.items.length ? `
+    <section class="card">
+      <div class="head"><h2>Your workout</h2><span class="muted small">${planGroups(rnd.items).join(', ')}</span></div>
+      ${rnd.items.map((it, i) => `
+        <div class="item">
+          <div class="grow">${i + 1}. ${infoBtn(it.ex)}<div class="muted small">${it.sets} × ${esc(it.reps)} · ${exMeta(it.ex)}</div></div>
+          <button class="icon" data-act="rndSwap" data-i="${i}" aria-label="Swap for another exercise" title="Swap">⟳</button>
+          <button class="icon" data-act="rndRemove" data-i="${i}" aria-label="Remove">✕</button>
+        </div>`).join('')}
+    </section>
+    <div class="row">
+      <button class="btn primary grow" data-act="rndStart">Start workout</button>
+      <button class="btn" data-act="rndView">View guide</button>
+      <button class="btn" data-act="rndSave">Save as plan</button>
+    </div>` : ''}`;
+  },
+
+  build() {
+    const d = draft;
+    return `
+    <section class="card">
+      <input data-field="pname" value="${esc(d.name)}" placeholder="Plan name (e.g. Upper body A)" aria-label="Plan name">
+    </section>
+    <section class="card">
+      <div class="head"><h2>Exercises</h2><span class="muted small">${d.items.length}</span></div>
+      ${d.items.length ? d.items.map((it, i) => `
+        <div class="pitem">
+          <div class="grow">${infoBtn(it.ex)}<div class="muted small">${exMeta(it.ex)}</div></div>
+          <div class="pctl">
+            <label>Sets<input type="number" inputmode="numeric" min="1" data-field="psets" data-i="${i}" value="${it.sets}"></label>
+            <label>Reps<input data-field="preps" data-i="${i}" value="${esc(it.reps)}"></label>
+            <button class="icon" data-act="pMove" data-i="${i}" data-n="-1" aria-label="Move up" ${i ? '' : 'disabled'}>↑</button>
+            <button class="icon" data-act="pMove" data-i="${i}" data-n="1" aria-label="Move down" ${i < d.items.length - 1 ? '' : 'disabled'}>↓</button>
+            <button class="icon" data-act="pRemove" data-i="${i}" aria-label="Remove">✕</button>
+          </div>
+        </div>`).join('') : '<p class="muted">Pick a muscle group below and add exercises.</p>'}
+    </section>
+    <section class="card">
+      <h2>Add exercises</h2>
+      ${chips(GROUPS, g => g === pickGroup, 'pickGroup')}
+      ${EXERCISES.filter(e => e.g === pickGroup).map(e => {
+        const added = d.items.some(it => it.ex === e.n);
+        return `<div class="item">
+          <div class="grow">${infoBtn(e.n)}<div class="muted small">${exMeta(e.n)}</div></div>
+          <button class="btn sm ${added ? '' : 'primary'}" data-act="pAdd" data-ex="${esc(e.n)}" ${added ? 'disabled' : ''}>${added ? 'Added' : '+ Add'}</button>
+        </div>`;
+      }).join('')}
+      <form data-form="pCustom" class="row" style="margin-top:8px">
+        <input name="ex" placeholder="Or add your own exercise" autocomplete="off" required>
+        <button class="btn">Add</button>
+      </form>
+    </section>
+    <div class="row"><button class="btn primary grow" data-act="savePlan">Save plan</button><button class="btn" data-act="back">Cancel</button></div>`;
+  },
+
+  plan() {
+    const p = wv.id === 'random' ? { id: 'random', name: 'Random workout', items: rnd.items } : S.plans.find(x => x.id === wv.id);
+    if (!p) { wv = { v: 'home' }; return WVIEWS.home(); }
+    const prim = new Set(), sec = new Set();
+    p.items.forEach(it => { const e = info(it.ex); if (e) { e.p.forEach(m => prim.add(m)); e.s.forEach(m => sec.add(m)); } });
+    const isRandom = p.id === 'random';
+    return `
+    <section class="card">
+      <div class="muted small">${p.items.length} exercises · ${planGroups(p.items).join(', ') || 'Custom'}</div>
+      ${bodyMap([...prim], [...sec].filter(m => !prim.has(m)))}
+      ${legend}
+      <div class="row">
+        <button class="btn primary grow" data-act="${isRandom ? 'rndStart' : 'startPlan'}" data-id="${p.id}">Start workout</button>
+        ${isRandom ? '<button class="btn" data-act="rndSave">Save as plan</button>'
+          : `<button class="btn" data-act="editPlan" data-id="${p.id}">Edit</button><button class="btn danger" data-act="delPlan" data-id="${p.id}">Delete</button>`}
+      </div>
+    </section>
+    ${p.items.map((it, i) => {
+      const e = info(it.ex);
+      return `<section class="card">
+        <div class="head"><h3>${i + 1}. ${esc(it.ex)}</h3><span class="tag">${it.sets} × ${esc(it.reps)}</span></div>
+        ${e ? exGuide(e) : '<p class="muted small">Custom exercise, so there\'s no guide for it.</p>'}
+      </section>`;
+    }).join('')}`;
+  },
+};
+const WTITLES = { library: 'Exercise guide', random: 'Random workout', build: () => draft && draft.id ? 'Edit plan' : 'New plan',
+  plan: () => wv.id === 'random' ? 'Random workout' : (S.plans.find(x => x.id === wv.id)?.name || 'Plan') };
+
+/* ---------- main views ---------- */
 const TITLES = { today: 'Today', workout: 'Workout', food: 'Food', progress: 'Progress', settings: 'Settings' };
 
 const VIEWS = {
@@ -156,31 +405,7 @@ const VIEWS = {
 
   workout() {
     if (S.active) return activeView();
-    const u = S.settings.unit;
-    return `
-    <button class="btn primary block" data-act="startEmpty">Start empty workout</button>
-    <section class="card">
-      <div class="head"><h2>Routines</h2>${editing ? '' : '<button class="btn sm" data-act="newRoutine">+ New</button>'}</div>
-      ${editing ? routineForm() : ''}
-      ${S.routines.map(r => `
-        <div class="item">
-          <div><b>${esc(r.name)}</b><div class="muted small">${r.exercises.map(esc).join(' · ')}</div></div>
-          <div class="row">
-            <button class="btn sm" data-act="editRoutine" data-id="${r.id}">Edit</button>
-            <button class="btn sm primary" data-act="startRoutine" data-id="${r.id}">Start</button>
-          </div>
-        </div>`).join('')}
-      ${!S.routines.length && !editing ? '<p class="muted">No routines yet. Save one like “Push day” to start it in one tap.</p>' : ''}
-    </section>
-    <section class="card">
-      <h2>History</h2>
-      ${S.workouts.length ? [...S.workouts].reverse().slice(0, 60).map(w => `
-        <details class="hist">
-          <summary><span>${fmtDate(w.date)}</span><b>${esc(w.name)}</b><span class="muted small">${setCount(w)} sets · ${Math.round(volume(w)).toLocaleString()} ${u}</span></summary>
-          ${w.exercises.map(e => `<div class="small"><b>${esc(e.name)}</b>: ${e.sets.map(fmtSet).join(', ')}</div>`).join('')}
-          <button class="btn sm danger" data-act="delWorkout" data-id="${w.id}">Delete</button>
-        </details>`).join('') : '<p class="muted">Finished workouts show up here.</p>'}
-    </section>`;
+    return WVIEWS[wv.v]();
   },
 
   food() {
@@ -298,14 +523,15 @@ function activeView() {
   ${a.exercises.map((e, i) => {
     const last = lastExercise(e.name);
     return `<section class="card">
-      <div class="head"><h3>${esc(e.name)}</h3><button class="icon" data-act="rmEx" data-i="${i}" aria-label="Remove exercise">✕</button></div>
+      <div class="head"><h3>${info(e.name) ? infoBtn(e.name) : esc(e.name)}</h3><button class="icon" data-act="rmEx" data-i="${i}" aria-label="Remove exercise">✕</button></div>
+      ${e.target ? `<div class="muted small">Target: ${esc(e.target)}</div>` : ''}
       ${last ? `<div class="muted small">Last time: ${last.sets.map(fmtSet).join(', ')}</div>` : ''}
       <div class="set hdr"><span>Set</span><span class="center">${u}</span><span class="center">Reps</span><span></span></div>
       ${e.sets.map((st, j) => `
       <div class="set ${st.done ? 'done' : ''}">
         <span>${j + 1}</span>
         <input type="number" step="any" inputmode="decimal" data-field="w" data-i="${i}" data-j="${j}" value="${st.weight ?? ''}" aria-label="Weight">
-        <input type="number" inputmode="numeric" data-field="r" data-i="${i}" data-j="${j}" value="${st.reps ?? ''}" aria-label="Reps">
+        <input type="number" inputmode="numeric" data-field="r" data-i="${i}" data-j="${j}" value="${st.reps ?? ''}" placeholder="${esc(e.reps || '')}" aria-label="Reps">
         <button class="check" data-act="toggleSet" data-i="${i}" data-j="${j}" aria-label="Mark set done">✓</button>
       </div>`).join('')}
       <div class="row"><button class="btn sm" data-act="addSet" data-i="${i}">+ Set</button>${e.sets.length ? `<button class="btn sm" data-act="rmSet" data-i="${i}">− Set</button>` : ''}</div>
@@ -315,52 +541,122 @@ function activeView() {
     <input name="ex" list="exlist" placeholder="Add exercise…" autocomplete="off" required>
     <button class="btn primary">Add</button>
   </form>
-  <datalist id="exlist">${S.exercises.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+  <datalist id="exlist">${allExerciseNames().map(x => `<option value="${esc(x)}">`).join('')}</datalist>
   <div class="row"><button class="btn primary grow" data-act="finish">Finish workout</button><button class="btn danger" data-act="discard">Discard</button></div>`;
-}
-
-function routineForm() {
-  return `<form data-form="routine" class="sub">
-    <input name="rname" placeholder="Routine name (e.g. Push day)" value="${esc(editing.name)}" required>
-    <textarea name="ex" rows="6" placeholder="One exercise per line, e.g.&#10;Bench Press&#10;Overhead Press&#10;Tricep Pushdown">${esc(editing.exercises.join('\n'))}</textarea>
-    <div class="row">
-      <button class="btn primary">Save routine</button>
-      <button type="button" class="btn" data-act="cancelRoutine">Cancel</button>
-      ${editing.id ? '<button type="button" class="btn danger" data-act="delRoutine">Delete</button>' : ''}
-    </div>
-  </form>`;
 }
 
 /* ---------- render ---------- */
 function render() {
-  $('#title').textContent = TITLES[tab];
+  const sub = tab === 'workout' && !S.active && wv.v !== 'home';
+  const wt = WTITLES[wv.v];
+  $('#title').textContent = sub ? (typeof wt === 'function' ? wt() : wt) : TITLES[tab];
+  $('#back').hidden = !sub;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   $('#view').innerHTML = VIEWS[tab]();
 }
-function go(t) { tab = t; render(); window.scrollTo(0, 0); }
+function go(t) {
+  if (t === 'workout' && tab === 'workout') { wv = { v: 'home' }; draft = null; }
+  tab = t; render(); window.scrollTo(0, 0);
+}
+function wgo(view) { wv = view; render(); window.scrollTo(0, 0); }
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 1800);
 }
 const commit = () => { save(); render(); };
 
-function startWorkout(name, exercises) {
-  S.active = { id: uid(), date: todayStr(), name, started: Date.now(), exercises: exercises.map(newExercise) };
-  commit();
+function openSheet(name) {
+  const e = info(name); if (!e) return;
+  $('#sheetTitle').textContent = e.n;
+  $('#sheetBody').innerHTML = `<div class="muted small">${e.g}</div>${exGuide(e)}`;
+  $('#sheet').hidden = false;
+  $('.sheet-panel').scrollTop = 0;
+  document.body.classList.add('noscroll');
+}
+function closeSheet() { $('#sheet').hidden = true; document.body.classList.remove('noscroll'); }
+
+function startWorkout(name, items) {
+  S.active = { id: uid(), date: todayStr(), name, started: Date.now(), exercises: items.map(it => newExercise(it.ex, it.sets, it.reps)) };
+  wv = { v: 'home' };
+  tab = 'workout';
+  commit(); window.scrollTo(0, 0);
+}
+function randomName() {
+  const g = planGroups(rnd.items);
+  return g.length ? g.join(' & ') : 'Random workout';
 }
 
 /* ---------- actions ---------- */
 const ACTS = {
   go: el => go(el.dataset.tab),
+  back: () => { const from = wv.from; draft = null; wgo(from || { v: 'home' }); },
+  wgo: el => wgo({ v: el.dataset.v }),
+  info: (el, e) => { e.stopPropagation(); openSheet(el.dataset.ex); },
+  closeSheet: () => closeSheet(),
+
   startEmpty: () => startWorkout('Workout', []),
-  startRoutine: el => { const r = S.routines.find(x => x.id === el.dataset.id); if (r) startWorkout(r.name, r.exercises); },
-  newRoutine: () => { editing = { id: null, name: '', exercises: [] }; render(); },
-  editRoutine: el => { const r = S.routines.find(x => x.id === el.dataset.id); editing = { ...r, exercises: [...r.exercises] }; render(); },
-  cancelRoutine: () => { editing = null; render(); },
-  delRoutine: () => {
-    if (!confirm('Delete this routine?')) return;
-    S.routines = S.routines.filter(r => r.id !== editing.id); editing = null; commit();
+  openPlan: el => wgo({ v: 'plan', id: el.dataset.id }),
+  startPlan: (el, e) => { e.stopPropagation(); const p = S.plans.find(x => x.id === el.dataset.id); if (p) startWorkout(p.name, p.items); },
+  newPlan: () => { draft = { id: null, name: '', items: [] }; wgo({ v: 'build' }); },
+  editPlan: el => { draft = structuredClone(S.plans.find(x => x.id === el.dataset.id)); wgo({ v: 'build', from: { v: 'plan', id: draft.id } }); },
+  delPlan: el => {
+    if (!confirm('Delete this plan? Your workout history is kept.')) return;
+    S.plans = S.plans.filter(p => p.id !== el.dataset.id); save(); wgo({ v: 'home' });
   },
+  pickGroup: el => { pickGroup = el.dataset.v; render(); },
+  pAdd: el => { draft.items.push({ ex: el.dataset.ex, ...defaultsFor(el.dataset.ex) }); render(); toast(`Added ${el.dataset.ex}`); },
+  pRemove: el => { draft.items.splice(+el.dataset.i, 1); render(); },
+  pMove: el => {
+    const i = +el.dataset.i, j = i + +el.dataset.n, it = draft.items;
+    if (j < 0 || j >= it.length) return;
+    [it[i], it[j]] = [it[j], it[i]]; render();
+  },
+  savePlan: () => {
+    const name = draft.name.trim();
+    if (!name) { toast('Give the plan a name'); $('[data-field=pname]').focus(); return; }
+    if (!draft.items.length) return toast('Add at least one exercise');
+    draft.items.forEach(it => { it.sets = Math.max(1, Math.round(num(it.sets)) || 1); it.reps = String(it.reps).trim() || '8-12'; });
+    const plan = { id: draft.id || uid(), name, items: draft.items };
+    const i = S.plans.findIndex(p => p.id === plan.id);
+    if (i >= 0) S.plans[i] = plan; else S.plans.push(plan);
+    draft = null; save(); wgo({ v: 'plan', id: plan.id }); toast('Plan saved');
+  },
+
+  libGroup: el => { libGroup = el.dataset.v; render(); },
+  rndGroup: el => {
+    const g = el.dataset.v;
+    rnd.groups = rnd.groups.includes(g) ? rnd.groups.filter(x => x !== g) : [...rnd.groups, g];
+    render();
+  },
+  rndCount: el => { rnd.count = Math.min(10, Math.max(2, rnd.count + +el.dataset.n)); render(); },
+  equip: el => {
+    const x = el.dataset.v, eq = S.settings.equip;
+    S.settings.equip = eq.includes(x) ? eq.filter(y => y !== x) : [...eq, x];
+    commit();
+  },
+  generate: () => {
+    if (!rnd.groups.length) return toast('Pick at least one muscle group');
+    rnd.items = generate();
+    if (rnd.items.length < rnd.count) toast(`Only ${rnd.items.length} exercises match your equipment`);
+    render();
+  },
+  rndSwap: el => {
+    const i = +el.dataset.i, cur = info(rnd.items[i].ex);
+    const avail = EXERCISES.filter(e => e.g === cur.g && equipOk(e) && !rnd.items.some(it => it.ex === e.n));
+    if (!avail.length) return toast(`No other ${cur.g.toLowerCase()} exercises for your equipment`);
+    const e = pick(avail);
+    rnd.items[i] = { ex: e.n, ...defaultsFor(e.n) }; render();
+  },
+  rndRemove: el => { rnd.items.splice(+el.dataset.i, 1); render(); },
+  rndStart: () => startWorkout(randomName(), rnd.items),
+  rndView: () => wgo({ v: 'plan', id: 'random', from: { v: 'random' } }),
+  rndSave: () => {
+    const name = prompt('Name this plan', randomName());
+    if (name === null) return;
+    const plan = { id: uid(), name: name.trim() || randomName(), items: structuredClone(rnd.items) };
+    S.plans.push(plan); save(); wgo({ v: 'plan', id: plan.id }); toast('Plan saved');
+  },
+
   rmEx: el => {
     const i = +el.dataset.i;
     if (!confirm(`Remove ${S.active.exercises[i].name} from this workout?`)) return;
@@ -390,6 +686,7 @@ const ACTS = {
     if (!confirm('Delete this workout from history?')) return;
     S.workouts = S.workouts.filter(w => w.id !== el.dataset.id); commit();
   },
+
   foodDay: el => { foodDate = shiftDate(foodDate, +el.dataset.n); render(); },
   delFood: el => { S.foods = S.foods.filter(f => f.id !== el.dataset.id); commit(); },
   copyPrev: () => {
@@ -405,8 +702,8 @@ const ACTS = {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   },
   eraseAll: () => {
-    if (!confirm('Erase ALL workouts, food and weight data on this device? This cannot be undone.')) return;
-    S = structuredClone(DEFAULT); editing = null; commit(); toast('All data erased');
+    if (!confirm('Erase ALL workouts, plans, food and weight data on this device? This cannot be undone.')) return;
+    S = structuredClone(DEFAULT); draft = null; wv = { v: 'home' }; commit(); toast('All data erased');
   },
 };
 
@@ -419,18 +716,15 @@ const FORMS = {
     S.weights.sort((a, b) => a.date.localeCompare(b.date));
     commit(); toast('Weight saved');
   },
-  routine: f => {
-    const name = f.elements.rname.value.trim();
-    const ex = f.elements.ex.value.split('\n').map(s => s.trim()).filter(Boolean);
-    if (!ex.length) return toast('Add at least one exercise');
-    if (editing.id) Object.assign(S.routines.find(r => r.id === editing.id), { name, exercises: ex });
-    else S.routines.push({ id: uid(), name, exercises: ex });
-    addKnown(ex); editing = null; commit(); toast('Routine saved');
-  },
   addEx: f => {
     const n = f.elements.ex.value.trim(); if (!n) return;
-    const name = S.exercises.find(x => x.toLowerCase() === n.toLowerCase()) || n;
+    const name = allExerciseNames().find(x => x.toLowerCase() === n.toLowerCase()) || n;
     S.active.exercises.push(newExercise(name)); addKnown([name]); commit();
+  },
+  pCustom: f => {
+    const n = f.elements.ex.value.trim(); if (!n) return;
+    const name = allExerciseNames().find(x => x.toLowerCase() === n.toLowerCase()) || n;
+    draft.items.push({ ex: name, ...defaultsFor(name) }); addKnown([name]); save(); render(); toast(`Added ${name}`);
   },
   food: f => {
     const el = f.elements;
@@ -442,15 +736,18 @@ const FORMS = {
   },
   settings: f => {
     const el = f.elements;
-    S.settings = { cal: num(el.cal.value), protein: num(el.protein.value), carbs: num(el.carbs.value), fat: num(el.fat.value), unit: el.unit.value };
+    Object.assign(S.settings, { cal: num(el.cal.value), protein: num(el.protein.value), carbs: num(el.carbs.value), fat: num(el.fat.value), unit: el.unit.value });
     commit(); toast('Targets saved');
   },
 };
 
 const FIELDS = {
-  wname: el => { S.active.name = el.value; },
-  w: el => { S.active.exercises[+el.dataset.i].sets[+el.dataset.j].weight = el.value === '' ? '' : num(el.value); },
-  r: el => { S.active.exercises[+el.dataset.i].sets[+el.dataset.j].reps = el.value === '' ? '' : num(el.value); },
+  wname: el => { S.active.name = el.value; save(); },
+  w: el => { S.active.exercises[+el.dataset.i].sets[+el.dataset.j].weight = el.value === '' ? '' : num(el.value); save(); },
+  r: el => { S.active.exercises[+el.dataset.i].sets[+el.dataset.j].reps = el.value === '' ? '' : num(el.value); save(); },
+  pname: el => { draft.name = el.value; },
+  psets: el => { draft.items[+el.dataset.i].sets = el.value; },
+  preps: el => { draft.items[+el.dataset.i].reps = el.value; },
 };
 
 function importData(file) {
@@ -461,7 +758,7 @@ function importData(file) {
       const d = JSON.parse(reader.result);
       if (!Array.isArray(d.workouts) || !Array.isArray(d.foods)) throw new Error('bad file');
       if (!confirm('Replace all data on this device with this backup?')) return;
-      S = { ...structuredClone(DEFAULT), ...d, settings: { ...DEFAULT.settings, ...d.settings } };
+      S = normalize(d); wv = { v: 'home' };
       commit(); toast('Backup restored');
     } catch (e) { alert('That file is not a FitLog backup.'); }
   };
@@ -481,7 +778,7 @@ document.addEventListener('submit', e => {
 });
 document.addEventListener('input', e => {
   const el = e.target;
-  if (el.dataset.field && S.active) { FIELDS[el.dataset.field](el); save(); }
+  if (el.dataset.field && FIELDS[el.dataset.field]) FIELDS[el.dataset.field](el);
 });
 document.addEventListener('change', e => {
   const el = e.target;
@@ -492,7 +789,9 @@ document.addEventListener('change', e => {
     if (m) { const f = el.form.elements; f.cal.value = m.cal; f.p.value = m.p; f.c.value = m.c; f.fat.value = m.f; }
   }
 });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
 
+if (S.routines) { S = normalize(S); save(); }
 render();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();

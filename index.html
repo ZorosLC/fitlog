@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header id="topbar"><h1 id="title">Today</h1></header>
+  <header id="topbar"><div class="tb"><button id="back" class="icon" data-act="back" aria-label="Back" hidden>‹</button><h1 id="title">Today</h1></div></header>
   <main id="view"></main>
   <nav id="tabs">
     <button data-act="go" data-tab="today">Today</button>
@@ -23,7 +23,15 @@
     <button data-act="go" data-tab="progress">Progress</button>
     <button data-act="go" data-tab="settings">Settings</button>
   </nav>
+  <div id="sheet" hidden>
+    <div class="sheet-bg" data-act="closeSheet"></div>
+    <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <div class="head"><h2 id="sheetTitle"></h2><button class="icon" data-act="closeSheet" aria-label="Close">✕</button></div>
+      <div id="sheetBody"></div>
+    </div>
+  </div>
   <div id="toast" role="status"></div>
+  <script src="exercises.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
