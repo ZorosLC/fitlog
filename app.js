@@ -17,13 +17,16 @@ const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
 
 /* ---------- exercise library ---------- */
-const GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Legs', 'Glutes', 'Core'];
-const EQUIP = ['Barbell', 'Dumbbell', 'Cable', 'Machine', 'Kettlebell'];
+const GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Legs', 'Glutes', 'Core', 'Forearms'];
+const EQUIP = ['Barbell', 'EZ bar', 'Dumbbell', 'Cable', 'Machine', 'Kettlebell', 'Band', 'Other'];
+const EQUIP_FILTER = ['All', 'Bodyweight', ...EQUIP];
 const MUSCLE_NAMES = {
   chest: 'Chest', shoulders: 'Shoulders', 'rear-delts': 'Rear delts', biceps: 'Biceps', triceps: 'Triceps',
   forearms: 'Forearms', abs: 'Abs', obliques: 'Obliques', traps: 'Traps', lats: 'Lats', 'lower-back': 'Lower back',
-  glutes: 'Glutes', quads: 'Quads', hamstrings: 'Hamstrings', calves: 'Calves',
+  'middle-back': 'Middle back', glutes: 'Glutes', quads: 'Quads', hamstrings: 'Hamstrings', calves: 'Calves',
+  adductors: 'Inner thighs', abductors: 'Outer hips', neck: 'Neck',
 };
+const LEVELS = { beginner: 'Beginner', intermediate: 'Intermediate', expert: 'Advanced' };
 const LIB = new Map(EXERCISES.map(e => [e.n.toLowerCase(), e]));
 const info = name => LIB.get(String(name).toLowerCase());
 const muscleList = keys => keys.map(k => MUSCLE_NAMES[k] || k).join(', ');
@@ -35,7 +38,7 @@ function defaultsFor(name) {
 
 /* ---------- state ---------- */
 const DEFAULT = {
-  settings: { cal: 2200, protein: 150, carbs: 220, fat: 70, unit: 'kg', equip: [...EQUIP] },
+  settings: { cal: 2200, protein: 150, carbs: 220, fat: 70, unit: 'kg', equip: [...EQUIP], equipV: 2 },
   exercises: [], // custom exercise names (library names are always available)
   plans: [],
   workouts: [],
@@ -49,6 +52,11 @@ function normalize(d) {
   if (Array.isArray(d.routines)) {
     d.routines.forEach(r => s.plans.push({ id: r.id, name: r.name, items: r.exercises.map(ex => ({ ex, ...defaultsFor(ex) })) }));
     delete s.routines;
+  }
+  // equipment types added with the bigger library start switched on
+  if (!d.settings || d.settings.equipV !== 2) {
+    s.settings.equip = [...new Set([...s.settings.equip, 'EZ bar', 'Band', 'Other'])];
+    s.settings.equipV = 2;
   }
   return s;
 }
@@ -64,7 +72,7 @@ let foodDate = todayStr();
 let progEx = null;
 let wv = { v: 'home' };          // workout sub-view: home | library | random | build | plan
 let draft = null;                // plan being built/edited
-let libGroup = 'Chest', pickGroup = 'Chest';
+const filt = { g: 'Chest', eq: 'All', q: '' }; // exercise list filters (guide + plan builder)
 const rnd = { groups: [], count: 5, items: [] };
 
 /* ---------- derived data ---------- */
@@ -110,7 +118,8 @@ function defaultMeal() {
 }
 
 /* ---------- random workout ---------- */
-const equipOk = e => e.eq === 'Bodyweight' || S.settings.equip.includes(e.eq);
+// random picks skip advanced moves so generated workouts stay safe and familiar
+const equipOk = e => (e.eq === 'Bodyweight' || S.settings.equip.includes(e.eq)) && e.lvl !== 'expert';
 function generate() {
   const used = new Set(), picked = [];
   let gi = 0;
@@ -140,6 +149,7 @@ const BODY_FRONT = [
   ['path d="M38 55 L42.5 56 L42.5 84 L39 82 Q35.5 70 38 55 Z"', ['obliques']], ['path d="M62 55 L57.5 56 L57.5 84 L61 82 Q64.5 70 62 55 Z"', ['obliques']],
   ['path d="M38 87 L62 87 L64 98 L50 104 L36 98 Z"'],
   ['ellipse cx="42" cy="120" rx="7" ry="19"', ['quads']], ['ellipse cx="58" cy="120" rx="7" ry="19"', ['quads']],
+  ['ellipse cx="47.5" cy="110" rx="2.6" ry="9"', ['adductors']], ['ellipse cx="52.5" cy="110" rx="2.6" ry="9"', ['adductors']],
   ['ellipse cx="41" cy="159" rx="4.5" ry="14"', ['calves']], ['ellipse cx="59" cy="159" rx="4.5" ry="14"', ['calves']],
   ['ellipse cx="41" cy="178" rx="4" ry="3"'], ['ellipse cx="59" cy="178" rx="4" ry="3"'],
 ];
@@ -148,11 +158,12 @@ const BODY_BACK = [
   ['ellipse cx="31" cy="41" rx="7" ry="8"', ['shoulders', 'rear-delts']], ['ellipse cx="69" cy="41" rx="7" ry="8"', ['shoulders', 'rear-delts']],
   ['path d="M38 45 L47 52 L47 74 L41 72 Q35 60 38 45 Z"', ['lats']], ['path d="M62 45 L53 52 L53 74 L59 72 Q65 60 62 45 Z"', ['lats']],
   ['path d="M47 56 L53 56 L55 86 L45 86 Z"', ['lower-back']],
-  ['path d="M50 26 L39 36 L50 51 L61 36 Z"', ['traps']],
+  ['path d="M50 26 L39 36 L50 51 L61 36 Z"', ['traps', 'neck']],
+  ['path d="M50 40 L44 47 L50 58 L56 47 Z"', ['middle-back']],
   ['ellipse cx="28" cy="60" rx="5" ry="10"', ['triceps']], ['ellipse cx="72" cy="60" rx="5" ry="10"', ['triceps']],
   ['ellipse cx="25" cy="83" rx="4.5" ry="11"', ['forearms']], ['ellipse cx="75" cy="83" rx="4.5" ry="11"', ['forearms']],
   ['circle cx="23" cy="99" r="3.5"'], ['circle cx="77" cy="99" r="3.5"'],
-  ['ellipse cx="43.5" cy="95" rx="7" ry="9"', ['glutes']], ['ellipse cx="56.5" cy="95" rx="7" ry="9"', ['glutes']],
+  ['ellipse cx="43.5" cy="95" rx="7" ry="9"', ['glutes', 'abductors']], ['ellipse cx="56.5" cy="95" rx="7" ry="9"', ['glutes', 'abductors']],
   ['ellipse cx="42" cy="123" rx="6.5" ry="16"', ['hamstrings']], ['ellipse cx="58" cy="123" rx="6.5" ry="16"', ['hamstrings']],
   ['ellipse cx="41" cy="157" rx="5.5" ry="13"', ['calves']], ['ellipse cx="59" cy="157" rx="5.5" ry="13"', ['calves']],
   ['ellipse cx="41" cy="178" rx="4" ry="3"'], ['ellipse cx="59" cy="178" rx="4" ry="3"'],
@@ -167,18 +178,54 @@ function bodyMap(primary = [], secondary = []) {
 }
 const legend = '<div class="legend"><span><i class="lg p"></i>Main target</span><span><i class="lg s"></i>Also works</span></div>';
 
+// Two photos (start and finish position) alternate to animate the movement. Tap to pause.
+const demo = e => e.img ? `
+  <div class="demo" data-act="toggleDemo" role="img" aria-label="Animation of ${esc(e.n)}: start and finish positions">
+    <img src="${IMG_BASE}${e.img}/0.jpg" alt="" loading="lazy">
+    <img class="f2" src="${IMG_BASE}${e.img}/1.jpg" alt="" loading="lazy">
+    <span class="demo-badge">Tap to pause</span>
+  </div>` : '';
+const thumb = e => e && e.img ? `<img class="thumb" src="${IMG_BASE}${e.img}/0.jpg" alt="" loading="lazy">` : '<span class="thumb"></span>';
+
 function exGuide(e) {
-  return `${bodyMap(e.p, e.s)}
-    <div class="muscles">
-      <div><i class="lg p"></i><b>Target:</b> ${muscleList(e.p)}</div>
-      ${e.s.length ? `<div><i class="lg s"></i><b>Also works:</b> ${muscleList(e.s)}</div>` : ''}
-      <div class="muted small">Equipment: ${e.eq}${e.c ? ' · Compound lift' : ''}</div>
+  return `${demo(e)}
+    <div class="guide-cols">
+      ${bodyMap(e.p, e.s)}
+      <div class="muscles">
+        <div><i class="lg p"></i><b>Target:</b> ${muscleList(e.p)}</div>
+        ${e.s.length ? `<div><i class="lg s"></i><b>Also works:</b> ${muscleList(e.s)}</div>` : ''}
+        <div class="muted small">${e.eq}${e.c ? ' · Compound' : ''}${e.lvl ? ` · ${LEVELS[e.lvl]}` : ''}</div>
+      </div>
     </div>
-    <a class="btn block video" href="https://www.youtube.com/results?search_query=${encodeURIComponent(`how to do ${e.n} exercise proper form`)}" target="_blank" rel="noopener">▶ Watch a video demo</a>
     <h4>How to do it</h4>
     <ol class="steps">${e.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
-    ${e.tip ? `<p class="tip"><b>Tip:</b> ${esc(e.tip)}</p>` : ''}`;
+    ${e.tip ? `<p class="tip"><b>Tip:</b> ${esc(e.tip)}</p>` : ''}
+    <a class="ytlink" href="https://www.youtube.com/results?search_query=${encodeURIComponent(`${e.n} exercise form`)}" target="_blank" rel="noopener">More videos on YouTube ↗</a>`;
 }
+
+/* searchable exercise list shared by the guide and the plan builder */
+function exFiltered() {
+  const q = filt.q.trim().toLowerCase();
+  return EXERCISES.filter(e => (q ? (e.n + ' ' + muscleList(e.p)).toLowerCase().includes(q) : e.g === filt.g)
+    && (filt.eq === 'All' || e.eq === filt.eq));
+}
+function exRows(mode) {
+  const list = exFiltered(), shown = list.slice(0, 150);
+  if (!list.length) return '<p class="muted">No exercises match. Try another muscle group or equipment.</p>';
+  const head = `<p class="muted small">${list.length} exercise${list.length > 1 ? 's' : ''}${filt.q ? ' across all muscle groups' : ''}${list.length > shown.length ? ' · showing the first 150, search to narrow it down' : ''}</p>`;
+  return head + shown.map(e => {
+    if (mode === 'lib') return `<div class="item clickable" data-act="info" data-ex="${esc(e.n)}">${thumb(e)}
+      <div class="grow"><b>${esc(e.n)}</b><div class="muted small">${exMeta(e.n)}</div></div><span class="chev">›</span></div>`;
+    const added = draft.items.some(it => it.ex === e.n);
+    return `<div class="item">${thumb(e)}
+      <div class="grow">${infoBtn(e.n)}<div class="muted small">${exMeta(e.n)}</div></div>
+      <button class="btn sm ${added ? '' : 'primary'}" data-act="pAdd" data-ex="${esc(e.n)}" ${added ? 'disabled' : ''}>${added ? 'Added' : '+ Add'}</button></div>`;
+  }).join('');
+}
+const exFilters = () => `
+  <input class="search" type="search" data-field="exq" value="${esc(filt.q)}" placeholder="Search ${EXERCISES.length} exercises…" aria-label="Search exercises" autocomplete="off">
+  <div class="flabel">Muscle group</div>${chips(GROUPS, g => g === filt.g && !filt.q, 'filtGroup')}
+  <div class="flabel">Equipment</div>${chips(EQUIP_FILTER, x => x === filt.eq, 'filtEq')}`;
 const exMeta = name => { const e = info(name); return e ? `${muscleList(e.p)} · ${e.eq}` : 'Custom exercise'; };
 const infoBtn = name => `<button class="link" data-act="info" data-ex="${esc(name)}">${esc(name)} <span class="ib">ⓘ</span></button>`;
 const chips = (list, isOn, act) => `<div class="chips">${list.map(x =>
@@ -261,15 +308,9 @@ const WVIEWS = {
   },
 
   library() {
-    const list = EXERCISES.filter(e => e.g === libGroup);
     return `
-    ${chips(GROUPS, g => g === libGroup, 'libGroup')}
-    <section class="card">
-      ${list.map(e => `
-        <div class="item clickable" data-act="info" data-ex="${esc(e.n)}">
-          <div><b>${esc(e.n)}</b><div class="muted small">${exMeta(e.n)}</div></div><span class="chev">›</span>
-        </div>`).join('')}
-    </section>`;
+    <section class="card">${exFilters()}</section>
+    <section class="card" id="exList">${exRows('lib')}</section>`;
   },
 
   random() {
@@ -328,14 +369,8 @@ const WVIEWS = {
     </section>
     <section class="card">
       <h2>Add exercises</h2>
-      ${chips(GROUPS, g => g === pickGroup, 'pickGroup')}
-      ${EXERCISES.filter(e => e.g === pickGroup).map(e => {
-        const added = d.items.some(it => it.ex === e.n);
-        return `<div class="item">
-          <div class="grow">${infoBtn(e.n)}<div class="muted small">${exMeta(e.n)}</div></div>
-          <button class="btn sm ${added ? '' : 'primary'}" data-act="pAdd" data-ex="${esc(e.n)}" ${added ? 'disabled' : ''}>${added ? 'Added' : '+ Add'}</button>
-        </div>`;
-      }).join('')}
+      ${exFilters()}
+      <div id="exList">${exRows('pick')}</div>
       <form data-form="pCustom" class="row" style="margin-top:8px">
         <input name="ex" placeholder="Or add your own exercise" autocomplete="off" required>
         <button class="btn">Add</button>
@@ -662,7 +697,9 @@ const ACTS = {
     if (!confirm('Delete this plan? Your workout history is kept.')) return;
     S.plans = S.plans.filter(p => p.id !== el.dataset.id); save(); wgo({ v: 'home' });
   },
-  pickGroup: el => { pickGroup = el.dataset.v; render(); },
+  filtGroup: el => { filt.g = el.dataset.v; filt.q = ''; render(); },
+  filtEq: el => { filt.eq = el.dataset.v; render(); },
+  toggleDemo: el => el.classList.toggle('paused'),
   pAdd: el => { draft.items.push({ ex: el.dataset.ex, ...defaultsFor(el.dataset.ex) }); render(); toast(`Added ${el.dataset.ex}`); },
   pRemove: el => { draft.items.splice(+el.dataset.i, 1); render(); },
   pMove: el => {
@@ -681,7 +718,6 @@ const ACTS = {
     draft = null; save(); wgo({ v: 'plan', id: plan.id }); toast('Plan saved');
   },
 
-  libGroup: el => { libGroup = el.dataset.v; render(); },
   rndGroup: el => {
     const g = el.dataset.v;
     rnd.groups = rnd.groups.includes(g) ? rnd.groups.filter(x => x !== g) : [...rnd.groups, g];
@@ -809,6 +845,12 @@ const FIELDS = {
   pname: el => { draft.name = el.value; },
   psets: el => { draft.items[+el.dataset.i].sets = el.value; },
   preps: el => { draft.items[+el.dataset.i].reps = el.value; },
+  exq: el => {
+    // only redraw the list so the search box keeps focus while typing
+    filt.q = el.value;
+    $('#exList').innerHTML = exRows(wv.v === 'build' ? 'pick' : 'lib');
+    document.querySelectorAll('[data-act=filtGroup]').forEach(b => b.classList.toggle('on', !filt.q && b.dataset.v === filt.g));
+  },
 };
 
 function importData(file) {

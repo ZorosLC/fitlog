@@ -171,7 +171,23 @@ h4 { margin: 14px 0 4px; font-size: 14px; }
 .tip { margin-top: 10px; font-size: 14px; background: var(--bg); border-left: 3px solid var(--accent); padding: 8px 10px; border-radius: 6px; }
 
 a.btn { display: inline-block; text-decoration: none; text-align: center; }
-.btn.video { margin-top: 10px; background: color-mix(in srgb, var(--accent) 14%, var(--card)); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+/* exercise animation: start/finish photos alternate */
+.demo { position: relative; aspect-ratio: 850 / 567; border-radius: 12px; overflow: hidden; background: #fff; margin: 4px 0 10px; cursor: pointer; }
+.demo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.demo .f2 { animation: demo-swap 2.4s ease-in-out infinite; }
+.demo.paused .f2 { animation-play-state: paused; }
+@keyframes demo-swap { 0%, 38% { opacity: 0; } 50%, 88% { opacity: 1; } 100% { opacity: 0; } }
+.demo-badge { position: absolute; right: 8px; bottom: 8px; font-size: 11px; font-weight: 600; color: #fff; background: rgba(0, 0, 0, .55); padding: 3px 8px; border-radius: 99px; }
+.demo.paused .demo-badge::before { content: "Paused · "; }
+@media (prefers-reduced-motion: reduce) { .demo .f2 { animation-duration: 5s; } }
+.guide-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: center; }
+.guide-cols .body { margin: 0; }
+.ytlink { display: inline-block; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.thumb { width: 56px; height: 40px; flex: none; border-radius: 6px; object-fit: cover; background: #2a2f3a; }
+.item .grow { min-width: 0; }
+.search { margin-bottom: 8px; }
+.flabel { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.chips { margin-bottom: 8px; }
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0; }
 .stats > div { background: var(--bg); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; }
 .stats b { font-size: 17px; }
