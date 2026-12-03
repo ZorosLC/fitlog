@@ -192,6 +192,14 @@ a.btn { display: inline-block; text-decoration: none; text-align: center; }
 .stats > div { background: var(--bg); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; }
 .stats b { font-size: 17px; }
 input[type=date] { min-width: 0; }
+.stats.four { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.stats.four > div { padding: 8px; }
+.stats.four b { font-size: 16px; }
+.mealtbl { display: grid; grid-template-columns: 1.4fr repeat(4, 1fr); gap: 6px 8px; font-size: 14px; align-items: baseline; }
+.plancard { display: flex; justify-content: space-between; align-items: center; width: 100%; text-align: left; font: inherit; color: var(--text); cursor: pointer; }
+.plancard > span:first-child { display: flex; flex-direction: column; gap: 2px; }
+.link.small { font-size: 13px; color: var(--accent); }
+label.field select { width: 100%; }
 
 #sheet { position: fixed; inset: 0; z-index: 20; }
 #sheet[hidden] { display: none; }

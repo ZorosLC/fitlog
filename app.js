@@ -45,6 +45,7 @@ const DEFAULT = {
   active: null,
   foods: [],
   weights: [],
+  profile: null, // diet profile: sex, age, height (cm), weight/target (user unit), activity, pace (kg/wk), meals, diet, avoid, cuisines, auto
 };
 function normalize(d) {
   const s = { ...structuredClone(DEFAULT), ...d, settings: { ...DEFAULT.settings, ...(d.settings || {}) } };
@@ -445,7 +446,9 @@ const VIEWS = {
   },
 
   food() {
+    if (fv === 'profile') return profileView();
     const d = foodDate, t = dayTotals(d), s = S.settings, isToday = d === todayStr();
+    const plan = calcTargets(), mt = plan ? Object.fromEntries(mealTargets(plan).map(m => [m.m, m])) : {};
     const entries = S.foods.filter(f => f.date === d);
     const recent = [...recentFoods().values()];
     const dm = defaultMeal();
@@ -455,6 +458,12 @@ const VIEWS = {
       <b>${isToday ? 'Today' : fmtDate(d)}</b>
       <button class="icon" data-act="foodDay" data-n="1" aria-label="Next day" ${isToday ? 'disabled' : ''}>›</button>
     </div>
+    ${plan ? `<button class="card plancard" data-act="openProfile">
+        <span><b>${goalLine(plan)}</b><span class="muted small">${S.profile.auto === false ? 'Custom targets · ' : ''}${S.profile.diet}${S.profile.avoid ? ` · avoiding ${esc(S.profile.avoid)}` : ''}</span></span><span class="chev">›</span>
+      </button>`
+      : `<section class="card"><h2>Set your diet goals</h2>
+        <p class="muted small">Add your height, weight and target weight to get personal calorie, protein, carb and fat targets, split across your meals.</p>
+        <button class="btn primary" data-act="openProfile">Set up diet profile</button></section>`}
     <section class="card">${macroBars(t, s)}</section>
     <form data-form="food" class="card grid">
       <input class="s6" name="fname" list="foodlist" placeholder="Food (e.g. Chicken breast 200g)" autocomplete="off" required>
@@ -470,7 +479,7 @@ const VIEWS = {
       const list = entries.filter(e => e.meal === m);
       if (!list.length) return '';
       return `<section class="card">
-        <div class="head"><h3>${m}</h3><span class="muted small">${Math.round(list.reduce((a, e) => a + e.cal, 0))} kcal</span></div>
+        <div class="head"><h3>${m}</h3><span class="muted small">${Math.round(list.reduce((a, e) => a + e.cal, 0))}${mt[m] ? ` / ${mt[m].cal}` : ''} kcal · ${Math.round(list.reduce((a, e) => a + e.p, 0))}${mt[m] ? ` / ${mt[m].p}` : ''} g protein</span></div>
         ${list.map(e => `<div class="item"><div>${esc(e.name)}<div class="muted small">${Math.round(e.cal)} kcal · P ${r1(e.p)} · C ${r1(e.c)} · F ${r1(e.f)}</div></div>
           <button class="icon" data-act="delFood" data-id="${e.id}" aria-label="Delete">✕</button></div>`).join('')}
       </section>`;
@@ -529,6 +538,8 @@ const VIEWS = {
     return `
     <form data-form="settings" class="card grid">
       <h2 class="s6">Daily targets</h2>
+      <p class="muted small s6">${S.profile ? (S.profile.auto === false ? 'You\'ve set these by hand. ' : 'Calculated from your diet profile. Changing them here switches to custom targets. ')
+        : ''}<button type="button" class="link small" data-act="openProfileFromSettings">${S.profile ? 'Open diet profile' : 'Calculate them from your height and weight'} ›</button></p>
       ${f('cal', 'Calories (kcal)')}${f('protein', 'Protein (g)')}${f('carbs', 'Carbs (g)')}${f('fat', 'Fat (g)')}
       <label class="field s6">Weight unit<select name="unit">${['kg', 'lb'].map(x => `<option ${x === s.unit ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <button class="btn primary s6">Save targets</button>
@@ -581,17 +592,144 @@ function activeView() {
   <div class="row"><button class="btn primary grow" data-act="finish">Finish workout</button><button class="btn danger" data-act="discard">Discard</button></div>`;
 }
 
+/* ---------- diet profile & targets ---------- */
+const ACTIVITY = [
+  { k: 'sedentary', f: 1.2, label: 'Sedentary', hint: 'desk job, little exercise' },
+  { k: 'light', f: 1.375, label: 'Lightly active', hint: 'exercise 1–3 days a week' },
+  { k: 'moderate', f: 1.55, label: 'Moderately active', hint: 'exercise 3–5 days a week' },
+  { k: 'very', f: 1.725, label: 'Very active', hint: 'hard exercise 6–7 days a week' },
+  { k: 'extra', f: 1.9, label: 'Extremely active', hint: 'physical job plus training' },
+];
+const PACES = [[0.25, 'gentle'], [0.5, 'steady, recommended'], [0.75, 'faster'], [1, 'aggressive']]; // kg per week
+const DIETS = ['Anything', 'Vegetarian', 'Vegan', 'Pescatarian', 'Eggetarian'];
+const MEAL_SPLIT = { 3: { Breakfast: 0.3, Lunch: 0.35, Dinner: 0.35 }, 4: { Breakfast: 0.25, Lunch: 0.35, Dinner: 0.3, Snack: 0.1 } };
+const toKg = (v, u = S.settings.unit) => u === 'lb' ? v * 0.453592 : v;
+const fromKg = (v, u = S.settings.unit) => u === 'lb' ? v / 0.453592 : v;
+let fv = 'log'; // food sub-view: log | profile
+
+// Mifflin-St Jeor BMR × activity, then a deficit/surplus from the weekly pace (7700 kcal ≈ 1 kg).
+function calcTargets(p = S.profile) {
+  if (!p) return null;
+  const lw = latestWeight();
+  const nowU = lw ? lw.value : p.weight;
+  const w = toKg(nowU), tgt = toKg(p.target), h = p.height, male = p.sex === 'male';
+  const bmr = 10 * w + 6.25 * h - 5 * p.age + (male ? 5 : -161);
+  const act = ACTIVITY.find(x => x.k === p.activity) || ACTIVITY[2];
+  const tdee = bmr * act.f;
+  const diff = tgt - w;
+  const goal = Math.abs(diff) < 1 ? 'maintain' : diff < 0 ? 'lose' : 'gain';
+  const notes = [];
+  let pace = goal === 'maintain' ? 0 : p.pace;
+  if (goal === 'lose' && pace > w * 0.01) { pace = w * 0.01; notes.push('Weekly loss is capped at 1% of your body weight.'); }
+  if (goal === 'gain' && pace > 0.5) { pace = 0.5; notes.push('Weight gain is capped at 0.5 kg a week to keep it mostly muscle.'); }
+  let cal = tdee + (goal === 'lose' ? -1 : goal === 'gain' ? 1 : 0) * pace * 7700 / 7;
+  const floor = Math.max(male ? 1500 : 1200, bmr);
+  if (goal === 'lose' && cal < floor) { cal = floor; notes.push('Calories are held at a safe minimum, so you\'ll lose a bit slower than the pace you picked.'); }
+  cal = Math.round(cal / 10) * 10;
+  // protein: 1.8 g per kg (goal weight when losing, so it isn't inflated by extra body fat)
+  const protein = Math.round(1.8 * (goal === 'lose' ? tgt : w) / 5) * 5;
+  const fat = Math.round(Math.max(cal * 0.27 / 9, 0.6 * w));
+  const carbs = Math.max(0, Math.round((cal - protein * 4 - fat * 9) / 4));
+  const weekly = (cal - tdee) * 7 / 7700; // kg/week at this intake
+  const weeks = goal === 'maintain' || !weekly ? 0 : Math.ceil(Math.abs(diff / weekly));
+  const bmi = w / (h / 100) ** 2, tbmi = tgt / (h / 100) ** 2;
+  if (tbmi < 18.5) notes.push(`Your target weight is a BMI of ${r1(tbmi)}, below the healthy range (18.5–25). Consider checking it with a doctor.`);
+  return { bmr: Math.round(bmr), tdee: Math.round(tdee), cal, protein, fat, carbs, goal, weekly, weeks, notes,
+    fiber: Math.round(cal / 1000 * 14), water: r1(w * 0.035), bmi: r1(bmi), tbmi: r1(tbmi), nowU, act };
+}
+function syncTargets() {
+  if (!S.profile || S.profile.auto === false) return;
+  const t = calcTargets();
+  Object.assign(S.settings, { cal: t.cal, protein: t.protein, carbs: t.carbs, fat: t.fat });
+}
+const fmtW = kg => `${r1(fromKg(kg))} ${S.settings.unit}`;
+function goalLine(t, p = S.profile) {
+  if (t.goal === 'maintain') return `Maintain around ${p.target} ${S.settings.unit}`;
+  const verb = t.goal === 'lose' ? 'Lose' : 'Gain';
+  return `${verb} ${fmtW(Math.abs(t.weekly))}/week → ${p.target} ${S.settings.unit}`;
+}
+function mealTargets(t, p = S.profile) {
+  const split = MEAL_SPLIT[p.meals] || MEAL_SPLIT[3];
+  return Object.entries(split).map(([m, f]) => ({ m, cal: Math.round(t.cal * f / 10) * 10, p: Math.round(t.protein * f), c: Math.round(t.carbs * f), f: Math.round(t.fat * f) }));
+}
+
+function profileView() {
+  const p = S.profile || {}, u = S.settings.unit, lw = latestWeight();
+  const cm = p.height || '', totalIn = cm ? cm / 2.54 : 0;
+  const ft = cm ? Math.floor(totalIn / 12) : '', inch = cm ? Math.round(totalIn % 12) : '';
+  const sel = (name, opts, cur) => `<select name="${name}">${opts.map(([v, l]) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const paceOpts = PACES.map(([kg, l]) => [kg, `${r1(fromKg(kg))} ${u} a week (${l})`]);
+  const t = calcTargets();
+  return `
+  <form data-form="profile" class="card grid">
+    <h2 class="s6">About you</h2>
+    <label class="field s3">Sex${sel('sex', [['male', 'Male'], ['female', 'Female']], p.sex || 'male')}</label>
+    <label class="field s3">Age<input name="age" type="number" inputmode="numeric" min="14" max="99" value="${p.age || ''}" required></label>
+    ${u === 'lb'
+      ? `<label class="field s3">Height (ft)<input name="ft" type="number" inputmode="numeric" min="3" max="8" value="${ft}" required></label>
+         <label class="field s3">Height (in)<input name="in" type="number" inputmode="numeric" min="0" max="11" value="${inch}" required></label>`
+      : `<label class="field s6">Height (cm)<input name="cm" type="number" inputmode="numeric" min="120" max="230" value="${cm}" required></label>`}
+    <label class="field s3">Current weight (${u})<input name="weight" type="number" step="0.1" inputmode="decimal" value="${lw ? lw.value : p.weight || ''}" required></label>
+    <label class="field s3">Target weight (${u})<input name="target" type="number" step="0.1" inputmode="decimal" value="${p.target || ''}" required></label>
+    <label class="field s6">Activity level${sel('activity', ACTIVITY.map(a => [a.k, `${a.label}: ${a.hint}`]), p.activity || 'moderate')}</label>
+    <label class="field s6">Pace toward your target${sel('pace', paceOpts, p.pace || 0.5)}</label>
+    <label class="field s6">Meals per day${sel('meals', [[3, '3 meals'], [4, '3 meals + a snack']], p.meals || 3)}</label>
+    <h2 class="s6" style="margin-top:8px">Food preferences</h2>
+    <label class="field s6">Diet${sel('diet', DIETS.map(d => [d, d]), p.diet || 'Anything')}</label>
+    <label class="field s6">Allergies or foods to avoid<input name="avoid" value="${esc(p.avoid || '')}" placeholder="e.g. peanuts, mushrooms, lactose"></label>
+    <label class="field s6">Cuisines you enjoy<input name="cuisines" value="${esc(p.cuisines || '')}" placeholder="e.g. Indian, Mexican, Mediterranean"></label>
+    <button class="btn primary s6">${S.profile ? 'Recalculate' : 'Calculate my targets'}</button>
+  </form>
+  ${t ? resultsCard(t) : ''}`;
+}
+
+function resultsCard(t) {
+  const p = S.profile, u = S.settings.unit;
+  const eta = t.weeks ? new Date(Date.now() + t.weeks * 7 * 864e5).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : '';
+  const synced = p.auto !== false;
+  return `
+  <section class="card">
+    <h2>Your daily targets</h2>
+    <p class="muted small">${goalLine(t)}${eta ? ` · about ${t.weeks} weeks, around ${eta}` : ''}</p>
+    <div class="stats four">
+      <div><span class="muted small">Calories</span><b>${t.cal}</b><span class="muted small">kcal</span></div>
+      <div><span class="muted small">Protein</span><b>${t.protein} g</b><span class="muted small">${t.protein * 4} kcal</span></div>
+      <div><span class="muted small">Carbs</span><b>${t.carbs} g</b><span class="muted small">${t.carbs * 4} kcal</span></div>
+      <div><span class="muted small">Fat</span><b>${t.fat} g</b><span class="muted small">${t.fat * 9} kcal</span></div>
+    </div>
+    <p class="small">Also aim for about <b>${t.fiber} g fibre</b> and <b>${t.water} L water</b> a day.</p>
+    ${t.notes.map(n => `<p class="tip">${esc(n)}</p>`).join('')}
+    <h4>Per meal</h4>
+    <div class="mealtbl">
+      <span class="muted small">Meal</span><span class="muted small">kcal</span><span class="muted small">Protein</span><span class="muted small">Carbs</span><span class="muted small">Fat</span>
+      ${mealTargets(t).map(m => `<b>${m.m}</b><span>${m.cal}</span><span>${m.p} g</span><span>${m.c} g</span><span>${m.f} g</span>`).join('')}
+    </div>
+    <h4>How this is worked out</h4>
+    <p class="muted small">Your body burns about <b>${t.bmr} kcal</b> at rest (BMR, Mifflin-St Jeor formula) and about <b>${t.tdee} kcal</b> a day with your activity level.
+      ${t.goal === 'lose' ? `Eating ${t.tdee - t.cal} kcal less than that` : t.goal === 'gain' ? `Eating ${t.cal - t.tdee} kcal more than that` : 'Eating about that much'}
+      ${t.goal === 'maintain' ? 'keeps your weight steady.' : `changes your weight by roughly ${fmtW(Math.abs(t.weekly))} a week.`}
+      Protein is set at 1.8 g per kg of ${t.goal === 'lose' ? 'goal' : 'body'} weight, fat at about 27% of calories, and carbs fill the rest.
+      BMI now ${t.bmi}, at target ${t.tbmi}.</p>
+    ${synced ? `<p class="small">✓ Your daily targets follow this plan and update whenever you log a new weight.</p>`
+      : `<button class="btn block" data-act="useTargets">Use these as my daily targets</button>`}
+    <p class="muted small">These are estimates for healthy adults, not medical advice. If you're pregnant, have a medical condition or a history of disordered eating, check with a doctor or dietitian first.</p>
+  </section>`;
+}
+
 /* ---------- render ---------- */
 function render() {
-  const sub = tab === 'workout' && !S.active && wv.v !== 'home';
+  const wsub = tab === 'workout' && !S.active && wv.v !== 'home';
+  const fsub = tab === 'food' && fv === 'profile';
+  const sub = wsub || fsub;
   const wt = WTITLES[wv.v];
-  $('#title').textContent = sub ? (typeof wt === 'function' ? wt() : wt) : TITLES[tab];
+  $('#title').textContent = fsub ? 'Diet profile' : wsub ? (typeof wt === 'function' ? wt() : wt) : TITLES[tab];
   $('#back').hidden = !sub;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   $('#view').innerHTML = VIEWS[tab]();
 }
 function go(t) {
   if (t === 'workout' && tab === 'workout') { wv = { v: 'home' }; draft = null; }
+  if (t === 'food' && tab === 'food') fv = 'log';
   tab = t; render(); window.scrollTo(0, 0);
 }
 function wgo(view) { wv = view; render(); window.scrollTo(0, 0); }
@@ -660,6 +798,7 @@ function saveWeight(date, v) {
   S.weights = S.weights.filter(x => x.date !== date);
   S.weights.push({ date, value: v });
   S.weights.sort((a, b) => a.date.localeCompare(b.date));
+  syncTargets();
   commit();
 }
 function closeSheet() { $('#sheet').hidden = true; document.body.classList.remove('noscroll'); }
@@ -678,7 +817,13 @@ function randomName() {
 /* ---------- actions ---------- */
 const ACTS = {
   go: el => go(el.dataset.tab),
-  back: () => { const from = wv.from; draft = null; wgo(from || { v: 'home' }); },
+  back: () => {
+    if (tab === 'food') { fv = 'log'; render(); window.scrollTo(0, 0); return; }
+    const from = wv.from; draft = null; wgo(from || { v: 'home' });
+  },
+  openProfile: () => { fv = 'profile'; render(); window.scrollTo(0, 0); },
+  openProfileFromSettings: () => { tab = 'food'; fv = 'profile'; render(); window.scrollTo(0, 0); },
+  useTargets: () => { S.profile.auto = true; syncTargets(); commit(); toast('Daily targets updated'); },
   wgo: el => wgo({ v: el.dataset.v }),
   info: (el, e) => { e.stopPropagation(); openSheet(el.dataset.ex); },
   closeSheet: () => closeSheet(),
@@ -833,8 +978,27 @@ const FORMS = {
   },
   settings: f => {
     const el = f.elements;
-    Object.assign(S.settings, { cal: num(el.cal.value), protein: num(el.protein.value), carbs: num(el.carbs.value), fat: num(el.fat.value), unit: el.unit.value });
+    const s = S.settings, manual = ['cal', 'protein', 'carbs', 'fat'].some(k => num(el[k].value) !== s[k]);
+    Object.assign(s, { cal: num(el.cal.value), protein: num(el.protein.value), carbs: num(el.carbs.value), fat: num(el.fat.value), unit: el.unit.value });
+    if (manual && S.profile) S.profile.auto = false; // hand-edited targets stop following the profile
     commit(); toast('Targets saved');
+  },
+  profile: f => {
+    const el = f.elements, u = S.settings.unit;
+    const height = u === 'lb' ? Math.round((num(el.ft.value) * 12 + num(el.in.value)) * 2.54) : num(el.cm.value);
+    const p = {
+      sex: el.sex.value, age: num(el.age.value), height, weight: num(el.weight.value), target: num(el.target.value),
+      activity: el.activity.value, pace: num(el.pace.value), meals: num(el.meals.value),
+      diet: el.diet.value, avoid: el.avoid.value.trim(), cuisines: el.cuisines.value.trim(), auto: true,
+    };
+    if (height < 100 || height > 250) return toast('Check your height');
+    if (!p.weight || !p.target || !p.age) return toast('Fill in age, weight and target');
+    S.profile = p;
+    const lw = latestWeight();
+    if (!lw || lw.value !== p.weight) saveWeight(todayStr(), p.weight); // also logs today's weigh-in
+    syncTargets(); commit();
+    toast('Targets calculated');
+    setTimeout(() => $('#view section.card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   },
 };
 
