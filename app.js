@@ -45,6 +45,7 @@ const DEFAULT = {
   active: null,
   foods: [],
   weights: [],
+  shop: { budget: 0, items: [], history: [] }, // shopping list (₹): open items, monthly budget, purchases with prices paid
   profile: null, // diet profile: sex, age, height (cm), weight/target (user unit), activity, pace (kg/wk), meals, diet, avoid, cuisines, auto
 };
 function normalize(d) {
@@ -447,6 +448,7 @@ const VIEWS = {
 
   food() {
     if (fv === 'profile') return profileView();
+    if (fv === 'shop') return shopView();
     const d = foodDate, t = dayTotals(d), s = S.settings, isToday = d === todayStr();
     const plan = calcTargets(), mt = plan ? Object.fromEntries(mealTargets(plan).map(m => [m.m, m])) : {};
     const entries = S.foods.filter(f => f.date === d);
@@ -465,6 +467,7 @@ const VIEWS = {
         <p class="muted small">Add your height, weight and target weight to get personal calorie, protein, carb and fat targets, split across your meals.</p>
         <button class="btn primary" data-act="openProfile">Set up diet profile</button></section>`}
     <section class="card">${macroBars(t, s)}</section>
+    ${isToday ? aiFoodCard() : ''}
     <form data-form="food" class="card grid">
       <input class="s6" name="fname" list="foodlist" placeholder="Food (e.g. Chicken breast 200g)" autocomplete="off" required>
       <select class="s3" name="meal">${MEALS.map(m => `<option ${m === dm ? 'selected' : ''}>${m}</option>`).join('')}</select>
@@ -544,6 +547,7 @@ const VIEWS = {
       <label class="field s6">Weight unit<select name="unit">${['kg', 'lb'].map(x => `<option ${x === s.unit ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <button class="btn primary s6">Save targets</button>
     </form>
+    ${aiSettingsCard()}
     <section class="card">
       <h2>Your data</h2>
       <p class="muted small">Everything is stored only on this device. Export a backup now and then, and use it to move your data to another device.</p>
@@ -719,10 +723,10 @@ function resultsCard(t) {
 /* ---------- render ---------- */
 function render() {
   const wsub = tab === 'workout' && !S.active && wv.v !== 'home';
-  const fsub = tab === 'food' && fv === 'profile';
+  const fsub = tab === 'food' && fv !== 'log';
   const sub = wsub || fsub;
   const wt = WTITLES[wv.v];
-  $('#title').textContent = fsub ? 'Diet profile' : wsub ? (typeof wt === 'function' ? wt() : wt) : TITLES[tab];
+  $('#title').textContent = fsub ? (fv === 'shop' ? 'Shopping list' : 'Diet profile') : wsub ? (typeof wt === 'function' ? wt() : wt) : TITLES[tab];
   $('#back').hidden = !sub;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   $('#view').innerHTML = VIEWS[tab]();
