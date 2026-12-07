@@ -250,3 +250,7 @@ body.noscroll { overflow: hidden; }
   padding: 10px 16px; border-radius: 99px; transition: .2s; z-index: 10;
 }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+.aili { color: var(--accent); }
+form.card > label.field { margin-bottom: 8px; }
+#toast { max-width: calc(100vw - 32px); text-align: center; border-radius: 18px; }

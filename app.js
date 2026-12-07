@@ -737,9 +737,9 @@ function go(t) {
   tab = t; render(); window.scrollTo(0, 0);
 }
 function wgo(view) { wv = view; render(); window.scrollTo(0, 0); }
-function toast(msg) {
+function toast(msg, ms = 1800) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 1800);
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), ms);
 }
 const commit = () => { save(); render(); };
 

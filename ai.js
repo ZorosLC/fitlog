@@ -1,88 +1,10 @@
 'use strict';
-/* AI features and the shopping list.
-   AI calls go straight from the browser to the Claude API with the user's own key
-   (official SDK in browser mode). The key is kept in its own localStorage entry so
-   backups never contain it. Loaded after app.js and reuses its globals (S, ACTS, FIELDS…). */
+/* AI features (photo logging, meal ideas) and the shopping list.
+   Provider calls live in ai-providers.js. Loaded after app.js and reuses its globals (S, ACTS, FIELDS…). */
 
-const AI_STORE = 'fitlog.ai';
-const SDK_URL = 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.16.0/+esm';
-const AI_MODELS = {
-  'claude-opus-5-5': { label: 'Claude Opus 5.5: best results, about 3–5¢ per request', in: 4, out: 20, search: 'web_search_20260209', fallbacks: true },
-  'claude-haiku-5-5': { label: 'Claude Haiku 5.5: cheapest, under 1¢, less accurate', in: 0.1, out: 0.5, search: 'web_search_20250305', fallbacks: false },
-};
-const SEARCH_USD = 0.01; // web search: $10 per 1,000 searches
 const MEAL_OPTS = MEALS;
-
-function aiCfg() { try { return JSON.parse(localStorage.getItem(AI_STORE)) || {}; } catch (e) { return {}; } }
-function setAiCfg(c) { localStorage.setItem(AI_STORE, JSON.stringify(c)); }
-const aiReady = () => !!aiCfg().key;
 const inr = n => '₹' + Math.round(n || 0).toLocaleString('en-IN');
 const monthKey = (d = todayStr()) => d.slice(0, 7);
-
-let Anthropic_ = null, aiClient_ = null, aiClientKey_ = null;
-async function aiClient() {
-  const c = aiCfg();
-  if (!c.key) throw new Error('Add your Anthropic API key in Settings first.');
-  if (!Anthropic_) Anthropic_ = (await import(SDK_URL)).default;
-  if (!aiClient_ || aiClientKey_ !== c.key) {
-    aiClient_ = new Anthropic_({ apiKey: c.key, dangerouslyAllowBrowser: true });
-    aiClientKey_ = c.key;
-  }
-  return aiClient_;
-}
-
-function trackUsage(model, usage) {
-  const c = aiCfg(), m = AI_MODELS[model] || AI_MODELS['claude-opus-5-5'];
-  const inTok = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) * 1.25 + (usage.cache_read_input_tokens || 0) * 0.1;
-  const usd = inTok * m.in / 1e6 + (usage.output_tokens || 0) * m.out / 1e6
-    + ((usage.server_tool_use && usage.server_tool_use.web_search_requests) || 0) * SEARCH_USD;
-  if (!c.usage || c.usage.month !== monthKey()) c.usage = { month: monthKey(), usd: 0, calls: 0 };
-  c.usage.usd += usd; c.usage.calls += 1;
-  setAiCfg(c);
-}
-
-function friendlyError(e) {
-  const A = Anthropic_;
-  if (A && e instanceof A.AuthenticationError) return 'Your API key was rejected. Check it in Settings.';
-  if (A && e instanceof A.PermissionDeniedError) return 'This API key isn\'t allowed to use that model.';
-  if (A && e instanceof A.RateLimitError) return 'Too many requests or out of credit. Check your Anthropic Console billing, then try again.';
-  if (A && e instanceof A.APIConnectionError) return 'Couldn\'t reach the AI. Check your internet connection.';
-  if (A && e instanceof A.APIError) return `The AI service returned an error (${e.status}). Try again in a moment.`;
-  return e && e.message ? e.message : 'Something went wrong.';
-}
-
-/* One request that must come back as JSON. With web search on, the schema is described
-   in the prompt instead (search results come back with citations, which strict JSON output
-   doesn't allow), and the JSON is pulled out of the reply text. */
-async function aiJSON({ system, content, schema, web = false, effort = 'medium' }) {
-  const client = await aiClient();
-  const model = aiCfg().model || 'claude-opus-5-5', m = AI_MODELS[model] || AI_MODELS['claude-opus-5-5'];
-  const params = {
-    model, max_tokens: 16000, system,
-    messages: [{ role: 'user', content }],
-    output_config: { effort },
-  };
-  if (m.fallbacks) { params.betas = ['server-side-fallback-2026-07-01']; params.fallbacks = 'default'; }
-  if (web) {
-    params.tools = [{ type: m.search, name: 'web_search', max_uses: 5 }];
-    params.messages[0].content = [...(Array.isArray(content) ? content : [{ type: 'text', text: content }]),
-      { type: 'text', text: 'When you have the answer, reply with ONLY one JSON object matching this JSON schema, no other text:\n' + JSON.stringify(schema) }];
-  } else {
-    params.output_config.format = { type: 'json_schema', schema };
-  }
-  let res;
-  for (let turn = 0; turn < 4; turn++) {
-    res = params.betas ? await client.beta.messages.create(params) : await client.messages.create(params);
-    trackUsage(model, res.usage || {});
-    if (res.stop_reason !== 'pause_turn') break;
-    params.messages = [...params.messages, { role: 'assistant', content: res.content }]; // let a long web search continue
-  }
-  if (res.stop_reason === 'refusal') throw new Error('The AI declined this request. Try a different photo or wording.');
-  if (res.stop_reason === 'max_tokens') throw new Error('The AI reply was cut off. Try again with fewer items.');
-  const text = res.content.filter(b => b.type === 'text').map(b => b.text).join('\n');
-  try { return JSON.parse(web ? text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1) : text); }
-  catch (e) { throw new Error('Couldn\'t read the AI reply. Please try again.'); }
-}
 
 /* ---------- prompts & schemas ---------- */
 const AI_SYSTEM = `You are the nutrition assistant inside a personal fitness and diet app. The user lives in Mumbai, India, so think in Indian foods, Indian portion sizes and ingredients that are easy to buy in Mumbai, while respecting their stated preferences.
@@ -303,7 +225,7 @@ function shopView() {
       <button class="btn" data-act="aiPrices" ${open.length ? '' : 'disabled'}>💰 Estimate Mumbai prices</button>
       <button class="btn" data-act="aiList">🗓️ Build a list for my diet</button>
     </div>
-    <label class="check"><input type="checkbox" data-field="aiWeb" ${aiCfg().web ? 'checked' : ''}> Search grocery sites for today's prices (slower, adds about 5–20¢)</label>
+    ${aiCanSearch() ? `<label class="check"><input type="checkbox" data-field="aiWeb" ${aiCfg().web ? 'checked' : ''}> Search grocery sites for today's prices (slower${aiCfg().provider === 'gemini' ? '; needs a Gemini key with billing on' : ', costs extra'})</label>` : ''}
     <p class="muted small">Without search, prices are the AI's typical Mumbai estimates and can be out of date. The prices you actually pay are tracked below and are the most reliable.</p>
   </section>` : `<p class="muted small center">Add your API key in Settings to get AI price estimates and diet-based shopping lists.</p>`}
   <section class="card">
@@ -361,24 +283,11 @@ function aiFoodCard() {
       <button class="tile" data-act="aiSuggest"><span class="ti">✨</span>Meal ideas</button>
       <button class="tile" data-act="openShop"><span class="ti">🛒</span>Shopping list${S.shop.items.length ? ` (${S.shop.items.length})` : ''}</button>
     </div>
-    ${ready ? '' : '<p class="muted small" style="margin:8px 0 0">📷 and 🧊 need AI: add your Anthropic API key in Settings. ✨ Meal ideas works offline from a built-in list.</p>'}
+    ${ready ? '' : '<p class="muted small" style="margin:8px 0 0">📷 and 🧊 need AI: add an API key in Settings (Gemini has a free one). ✨ Meal ideas works offline from a built-in list.</p>'}
     <input id="photoLogFile" type="file" accept="image/*" hidden>
     <input id="fridgeFile" type="file" accept="image/*" multiple hidden>
   </section>`;
 }
-function aiSettingsCard() {
-  const c = aiCfg(), u = c.usage && c.usage.month === monthKey() ? c.usage : { usd: 0, calls: 0 };
-  return `<form data-form="aiSettings" class="card">
-    <h2>AI assistant</h2>
-    <p class="muted small">Powers photo logging, meal ideas and shopping-list prices. Get a key at console.anthropic.com (API keys), and set a monthly spend limit there.</p>
-    <label class="field">Anthropic API key<input name="key" type="password" autocomplete="off" value="${esc(c.key || '')}" placeholder="sk-ant-…"></label>
-    <label class="field">Model<select name="model">${Object.entries(AI_MODELS).map(([id, m]) => `<option value="${id}" ${id === (c.model || 'claude-opus-5-5') ? 'selected' : ''}>${m.label}</option>`).join('')}</select></label>
-    <div class="row" style="margin-top:8px"><button class="btn primary">Save</button>${c.key ? '<button type="button" class="btn" data-act="aiTest">Test key</button><button type="button" class="btn danger" data-act="aiForget">Remove key</button>' : ''}</div>
-    <p class="small">This month: ${u.calls} request${u.calls === 1 ? '' : 's'}, about $${u.usd.toFixed(2)}.</p>
-    <p class="muted small">Your key stays on this device only and is never included in backups. Photos and your diet details are sent to Anthropic to get answers.</p>
-  </form>`;
-}
-
 /* ---------- actions ---------- */
 Object.assign(ACTS, {
   aiNeedKey: () => { toast('Add your API key in Settings to use AI'); },
@@ -418,38 +327,42 @@ Object.assign(ACTS, {
       flow.note ? `They add: ${flow.note}` : '',
     ].filter(Boolean).join('\n') }],
   })),
-  aiRunList: () => runFlow(() => aiJSON({
-    system: AI_SYSTEM, schema: LIST_SCHEMA, web: !!aiCfg().web,
-    content: [
-      dietContext(),
-      `Build a grocery shopping list for ${flow.days} days for ${flow.people} ${flow.people > 1 ? 'people' : 'person'} that supports this diet and goal, mostly whole foods and good protein sources.`,
-      S.shop.budget ? `They have ${inr(shopBudgetLeft())} left in this month's grocery budget; keep the total comfortably under it.` : '',
-      'For each item give a practical quantity to buy (e.g. "1 kg", "500 g", "12 pcs", "1 L") and the estimated total price in rupees for that quantity at typical Mumbai prices (supermarket or quick-commerce like DMart, BigBasket, Blinkit). Category is e.g. Vegetables, Fruit, Dairy, Protein, Grains, Pantry.',
-      aiCfg().web ? 'Search current Mumbai grocery prices for the main items before answering.' : '',
-      flow.note ? `They add: ${flow.note}` : '',
-    ].filter(Boolean).join('\n'),
-  })),
+  aiRunList: () => runFlow(async () => {
+    const { data, searched } = await aiSearchJSON(web => ({
+      system: AI_SYSTEM, schema: LIST_SCHEMA,
+      content: [
+        dietContext(),
+        `Build a grocery shopping list for ${flow.days} days for ${flow.people} ${flow.people > 1 ? 'people' : 'person'} that supports this diet and goal, mostly whole foods and good protein sources.`,
+        S.shop.budget ? `They have ${inr(shopBudgetLeft())} left in this month's grocery budget; keep the total comfortably under it.` : '',
+        'For each item give a practical quantity to buy (e.g. "1 kg", "500 g", "12 pcs", "1 L") and the estimated total price in rupees for that quantity at typical Mumbai prices (supermarket or quick-commerce like DMart, BigBasket, Blinkit). Category is e.g. Vegetables, Fruit, Dairy, Protein, Grains, Pantry.',
+        web ? 'Search current Mumbai grocery prices for the main items before answering.' : '',
+        flow.note ? `They add: ${flow.note}` : '',
+      ].filter(Boolean).join('\n'),
+    }));
+    data.searched = searched;
+    return data;
+  }),
   aiPrices: async () => {
     const items = S.shop.items; if (!items.length) return;
-    const web = !!aiCfg().web;
-    toast(web ? 'Searching current prices… this can take a minute' : 'Estimating prices…');
+    const wantWeb = !!aiCfg().web && aiCanSearch();
+    toast(wantWeb ? 'Searching current prices… this can take a minute' : 'Estimating prices…');
     const paid = S.shop.history.slice(-20).map(h => `${h.name} ${h.qty || ''}: ₹${h.price} (${h.date}${h.store ? ', ' + h.store : ''})`);
     try {
-      const r = await aiJSON({
-        system: AI_SYSTEM, schema: PRICE_SCHEMA, web,
+      const { data: r, searched } = await aiSearchJSON(web => ({
+        system: AI_SYSTEM, schema: PRICE_SCHEMA,
         content: [
           'Estimate the current retail price in Mumbai, in rupees, for each item at the quantity given (if no quantity, assume a typical pack size and say so in source). Return the prices in the same order as the list.',
           web ? 'Search Mumbai grocery and quick-commerce sites (e.g. BigBasket, Blinkit, Zepto, JioMart, DMart) for current prices. In source, name the site.' : 'In source, write "AI estimate" plus any assumption.',
           'Items:\n' + items.map((x, i) => `${i + 1}. ${x.name}${x.qty ? ' — ' + x.qty : ''}`).join('\n'),
           paid.length ? 'For reference, recent prices this user actually paid:\n' + paid.join('\n') : '',
         ].filter(Boolean).join('\n'),
-      });
+      }));
       r.prices.forEach((p, i) => { const x = items[i]; if (x && num(p.price_inr) > 0) { x.est = Math.round(num(p.price_inr)); x.src = p.source; } });
-      commit(); toast('Prices updated');
-    } catch (e) { toast(friendlyError(e)); }
+      commit(); toast(wantWeb && !searched ? 'Live search isn\'t available on this key, so these are AI estimates' : 'Prices updated', 3500);
+    } catch (e) { toast(friendlyError(e), 5000); }
   },
   aiAddList: () => {
-    flow.result.items.forEach(x => S.shop.items.push({ id: uid(), name: x.name, qty: x.qty, est: Math.round(num(x.price_inr)), src: 'AI estimate', added: todayStr() }));
+    flow.result.items.forEach(x => S.shop.items.push({ id: uid(), name: x.name, qty: x.qty, est: Math.round(num(x.price_inr)), src: flow.result.searched ? 'AI, from web search' : 'AI estimate', added: todayStr() }));
     const n = flow.result.items.length; flow = null; closeSheet(); commit(); toast(`Added ${n} items`);
   },
   aiLogItems: () => {
@@ -470,17 +383,12 @@ Object.assign(ACTS, {
     save(); toast(add.length ? `Added ${add.length} to your shopping list` : 'Already on your list');
   },
   aiTest: async () => {
-    toast('Testing key…');
-    try {
-      const client = await aiClient(), c = aiCfg();
-      const res = await client.messages.create({ model: c.model || 'claude-opus-5-5', max_tokens: 64, output_config: { effort: 'low' }, messages: [{ role: 'user', content: 'Reply with just: OK' }] });
-      trackUsage(res.model, res.usage || {});
-      toast('Key works ✓'); render();
-    } catch (e) { toast(friendlyError(e)); }
+    toast('Testing key…', 20000);
+    try { await aiPing(); render(); toast('Key works ✓'); } catch (e) { toast(friendlyError(e), 5000); }
   },
   aiForget: () => {
-    if (!confirm('Remove your API key from this device?')) return;
-    const c = aiCfg(); delete c.key; setAiCfg(c); aiClient_ = null; render(); toast('Key removed');
+    if (!confirm(`Remove your ${aiName()} key from this device?`)) return;
+    const c = aiCfg(); delete c.keys[c.provider]; setAiCfg(c); render(); toast('Key removed');
   },
 
   shopBudget: () => {
@@ -508,10 +416,16 @@ Object.assign(FORMS, {
     closeSheet(); commit(); toast(`${it.name}: ${inr(num(el.price.value))} saved`);
   },
   aiSettings: f => {
-    const el = f.elements, c = aiCfg();
-    c.key = el.key.value.trim(); c.model = el.model.value;
-    if (c.key && !/^sk-ant-/.test(c.key)) toast('That doesn\'t look like an Anthropic key (they start with sk-ant-)');
-    setAiCfg(c); aiClient_ = null; render(); if (c.key) toast('AI settings saved');
+    const el = f.elements, c = aiCfg(), key = el.key.value.trim();
+    if (c.provider === 'custom') {
+      const url = el.url.value.trim();
+      if (!/^https:\/\//i.test(url)) return toast('The service address must start with https://', 4000);
+      c.custom = { url, model: el.model.value.trim() };
+    } else c.level = el.level.value;
+    if (c.provider === 'gemini' && /^sk-/.test(key)) return toast('That isn\'t a Gemini key. Pick its provider first.', 4000);
+    if (c.provider === 'claude' && key && !/^sk-ant-/.test(key)) return toast('Claude keys start with sk-ant-. Pick the right provider first.', 4000);
+    if (key) c.keys[c.provider] = key; else delete c.keys[c.provider];
+    setAiCfg(c); render(); toast('AI settings saved');
   },
 });
 
@@ -525,6 +439,7 @@ Object.assign(FIELDS, {
   aiDays: el => { flow.days = +el.value; },
   aiPeople: el => { flow.people = +el.value; },
   aiItem: el => { const it = flow.result.items[+el.dataset.i]; it[el.dataset.k] = el.dataset.k === 'name' ? el.value : num(el.value); },
+  aiProvider: el => { const c = aiCfg(); c.provider = el.value; setAiCfg(c); render(); },
   aiWeb: el => { const c = aiCfg(); c.web = el.checked; setAiCfg(c); },
 });
 
