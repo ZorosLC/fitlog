@@ -433,7 +433,7 @@ const VIEWS = {
     </section>
     <section class="card">
       <div class="head"><h2>Body weight</h2><button class="btn sm" data-act="weightHistory">History${S.weights.length ? ` (${S.weights.length})` : ''}</button></div>
-      ${lw ? `<p>Latest: <b>${lw.value} ${s.unit}</b> <span class="muted small">(${fmtDate(lw.date)})${weightChange()}</span></p>` : ''}
+      ${lw ? `<p>Latest: <b>${r1(lw.value)} ${s.unit}</b> <span class="muted small">(${fmtDate(lw.date)})${weightChange()}</span></p>` : ''}
       <form data-form="weight" class="row">
         <input name="w" type="number" step="0.1" inputmode="decimal" placeholder="Today's weight (${s.unit})" required>
         <button class="btn primary">Save</button>
@@ -609,6 +609,22 @@ const DIETS = ['Anything', 'Vegetarian', 'Vegan', 'Pescatarian', 'Eggetarian'];
 const MEAL_SPLIT = { 3: { Breakfast: 0.3, Lunch: 0.35, Dinner: 0.35 }, 4: { Breakfast: 0.25, Lunch: 0.35, Dinner: 0.3, Snack: 0.1 } };
 const toKg = (v, u = S.settings.unit) => u === 'lb' ? v * 0.453592 : v;
 const fromKg = (v, u = S.settings.unit) => u === 'lb' ? v / 0.453592 : v;
+/* Switch units: convert every stored weight, not just the label.
+   Two decimals are kept, and values that land next to a round number (0.1 for body weight,
+   0.25 for lifts) snap to it, so switching there and back returns the original numbers. */
+function convertUnits(to) {
+  const from = S.settings.unit; if (to === from) return;
+  const tol = (to === 'lb' ? 0.012 : toKg(0.012, 'lb')) + 1e-9; // the same real weight in both directions
+  const conv = (v, grid) => {
+    if (v === '' || v == null || !num(v)) return v;
+    const x = fromKg(toKg(num(v), from), to), g = Math.round(x / grid) * grid;
+    return Math.round((Math.abs(x - g) <= tol ? g : x) * 100) / 100;
+  };
+  S.weights.forEach(w => { w.value = conv(w.value, 0.1); });
+  [...S.workouts, ...(S.active ? [S.active] : [])].forEach(w => w.exercises.forEach(e => e.sets.forEach(s => { s.weight = conv(s.weight, 0.25); })));
+  if (S.profile) { S.profile.weight = conv(S.profile.weight, 0.1); S.profile.target = conv(S.profile.target, 0.1); }
+  S.settings.unit = to;
+}
 let fv = 'log'; // food sub-view: log | profile
 
 // Mifflin-St Jeor BMR × activity, then a deficit/surplus from the weekly pace (7700 kcal ≈ 1 kg).
@@ -648,9 +664,9 @@ function syncTargets() {
 }
 const fmtW = kg => `${r1(fromKg(kg))} ${S.settings.unit}`;
 function goalLine(t, p = S.profile) {
-  if (t.goal === 'maintain') return `Maintain around ${p.target} ${S.settings.unit}`;
+  if (t.goal === 'maintain') return `Maintain around ${r1(p.target)} ${S.settings.unit}`;
   const verb = t.goal === 'lose' ? 'Lose' : 'Gain';
-  return `${verb} ${fmtW(Math.abs(t.weekly))}/week → ${p.target} ${S.settings.unit}`;
+  return `${verb} ${fmtW(Math.abs(t.weekly))}/week → ${r1(p.target)} ${S.settings.unit}`;
 }
 function mealTargets(t, p = S.profile) {
   const split = MEAL_SPLIT[p.meals] || MEAL_SPLIT[3];
@@ -659,8 +675,8 @@ function mealTargets(t, p = S.profile) {
 
 function profileView() {
   const p = S.profile || {}, u = S.settings.unit, lw = latestWeight();
-  const cm = p.height || '', totalIn = cm ? cm / 2.54 : 0;
-  const ft = cm ? Math.floor(totalIn / 12) : '', inch = cm ? Math.round(totalIn % 12) : '';
+  const cm = p.height || '', totalIn = cm ? Math.round(cm / 2.54) : 0;
+  const ft = cm ? Math.floor(totalIn / 12) : '', inch = cm ? totalIn % 12 : '';
   const sel = (name, opts, cur) => `<select name="${name}">${opts.map(([v, l]) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const paceOpts = PACES.map(([kg, l]) => [kg, `${r1(fromKg(kg))} ${u} a week (${l})`]);
   const t = calcTargets();
@@ -673,8 +689,8 @@ function profileView() {
       ? `<label class="field s3">Height (ft)<input name="ft" type="number" inputmode="numeric" min="3" max="8" value="${ft}" required></label>
          <label class="field s3">Height (in)<input name="in" type="number" inputmode="numeric" min="0" max="11" value="${inch}" required></label>`
       : `<label class="field s6">Height (cm)<input name="cm" type="number" inputmode="numeric" min="120" max="230" value="${cm}" required></label>`}
-    <label class="field s3">Current weight (${u})<input name="weight" type="number" step="0.1" inputmode="decimal" value="${lw ? lw.value : p.weight || ''}" required></label>
-    <label class="field s3">Target weight (${u})<input name="target" type="number" step="0.1" inputmode="decimal" value="${p.target || ''}" required></label>
+    <label class="field s3">Current weight (${u})<input name="weight" type="number" step="0.1" inputmode="decimal" value="${lw ? r1(lw.value) : p.weight ? r1(p.weight) : ''}" required></label>
+    <label class="field s3">Target weight (${u})<input name="target" type="number" step="0.1" inputmode="decimal" value="${p.target ? r1(p.target) : ''}" required></label>
     <label class="field s6">Activity level${sel('activity', ACTIVITY.map(a => [a.k, `${a.label}: ${a.hint}`]), p.activity || 'moderate')}</label>
     <label class="field s6">Pace toward your target${sel('pace', paceOpts, p.pace || 0.5)}</label>
     <label class="field s6">Meals per day${sel('meals', [[3, '3 meals'], [4, '3 meals + a snack']], p.meals || 3)}</label>
@@ -772,7 +788,7 @@ function weightSheet(keepScroll) {
   const u = S.settings.unit, ws = S.weights;
   let summary = '';
   if (ws.length > 1) {
-    const vals = ws.map(w => w.value), total = r1(ws[ws.length - 1].value - ws[0].value);
+    const vals = ws.map(w => r1(w.value)), total = r1(ws[ws.length - 1].value - ws[0].value);
     summary = `<div class="stats">
       <div><span class="muted small">Change</span><b>${total > 0 ? '+' : ''}${total} ${u}</b><span class="muted small">since ${shortDate(ws[0].date)}</span></div>
       <div><span class="muted small">Lowest</span><b>${Math.min(...vals)} ${u}</b></div>
@@ -782,7 +798,7 @@ function weightSheet(keepScroll) {
   const rows = [...ws].reverse().map((w, i, arr) => {
     const prev = arr[i + 1], d = prev ? r1(w.value - prev.value) : null;
     return `<div class="item">
-      <div><b>${w.value} ${u}</b>${d ? ` <span class="muted small">${d > 0 ? '+' : ''}${d}</span>` : ''}<div class="muted small">${fmtDate(w.date)}</div></div>
+      <div><b>${r1(w.value)} ${u}</b>${d ? ` <span class="muted small">${d > 0 ? '+' : ''}${d}</span>` : ''}<div class="muted small">${fmtDate(w.date)}</div></div>
       <button class="icon" data-act="delWeight" data-date="${w.date}" aria-label="Delete entry">✕</button>
     </div>`;
   }).join('');
@@ -983,15 +999,19 @@ const FORMS = {
   settings: f => {
     const el = f.elements;
     const s = S.settings, manual = ['cal', 'protein', 'carbs', 'fat'].some(k => num(el[k].value) !== s[k]);
-    Object.assign(s, { cal: num(el.cal.value), protein: num(el.protein.value), carbs: num(el.carbs.value), fat: num(el.fat.value), unit: el.unit.value });
+    Object.assign(s, { cal: num(el.cal.value), protein: num(el.protein.value), carbs: num(el.carbs.value), fat: num(el.fat.value) });
+    const switched = el.unit.value !== s.unit;
+    convertUnits(el.unit.value);
     if (manual && S.profile) S.profile.auto = false; // hand-edited targets stop following the profile
-    commit(); toast('Targets saved');
+    commit(); toast(switched ? `Saved. All your weights are now in ${s.unit}` : 'Targets saved', switched ? 3000 : 1800);
   },
   profile: f => {
     const el = f.elements, u = S.settings.unit;
-    const height = u === 'lb' ? Math.round((num(el.ft.value) * 12 + num(el.in.value)) * 2.54) : num(el.cm.value);
+    const old = S.profile || {}, inches = u === 'lb' ? num(el.ft.value) * 12 + num(el.in.value) : 0;
+    const height = u !== 'lb' ? num(el.cm.value) : old.height && Math.round(old.height / 2.54) === inches ? old.height : Math.round(inches * 2.54);
+    const target = num(el.target.value);
     const p = {
-      sex: el.sex.value, age: num(el.age.value), height, weight: num(el.weight.value), target: num(el.target.value),
+      sex: el.sex.value, age: num(el.age.value), height, weight: num(el.weight.value), target: old.target && r1(old.target) === target ? old.target : target,
       activity: el.activity.value, pace: num(el.pace.value), meals: num(el.meals.value),
       diet: el.diet.value, avoid: el.avoid.value.trim(), cuisines: el.cuisines.value.trim(), auto: true,
     };
@@ -999,7 +1019,7 @@ const FORMS = {
     if (!p.weight || !p.target || !p.age) return toast('Fill in age, weight and target');
     S.profile = p;
     const lw = latestWeight();
-    if (!lw || lw.value !== p.weight) saveWeight(todayStr(), p.weight); // also logs today's weigh-in
+    if (!lw || r1(lw.value) !== p.weight) saveWeight(todayStr(), p.weight); // also logs today's weigh-in
     syncTargets(); commit();
     toast('Targets calculated');
     setTimeout(() => $('#view section.card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
