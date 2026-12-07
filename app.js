@@ -38,13 +38,14 @@ function defaultsFor(name) {
 
 /* ---------- state ---------- */
 const DEFAULT = {
-  settings: { cal: 2200, protein: 150, carbs: 220, fat: 70, unit: 'kg', equip: [...EQUIP], equipV: 2 },
+  settings: { cal: 2200, protein: 150, carbs: 220, fat: 70, unit: 'kg', equip: [...EQUIP], equipV: 2, rest: 90 },
   exercises: [], // custom exercise names (library names are always available)
   plans: [],
   workouts: [],
   active: null,
   foods: [],
   weights: [],
+  favs: [], // favourite meals (see extras.js)
   shop: { budget: 0, items: [], history: [] }, // shopping list (₹): open items, monthly budget, purchases with prices paid
   profile: null, // diet profile: sex, age, height (cm), weight/target (user unit), activity, pace (kg/wk), meals, diet, avoid, cuisines, auto
 };
@@ -283,6 +284,7 @@ const WVIEWS = {
   home() {
     const u = S.settings.unit;
     return `
+    <button class="btn primary block big-start" data-act="startSheet">▶ Start workout</button>
     <div class="tiles">
       <button class="tile" data-act="wgo" data-v="random"><span class="ti">🎲</span>Random workout</button>
       <button class="tile" data-act="newPlan"><span class="ti">＋</span>Build a plan</button>
@@ -297,7 +299,6 @@ const WVIEWS = {
         </div>`).join('')}
       ${!S.plans.length ? '<p class="muted">No plans yet. Build one, or generate a random workout and save it.</p>' : ''}
     </section>
-    <button class="btn block" data-act="startEmpty">Start an empty workout</button>
     <section class="card">
       <h2>History</h2>
       ${S.workouts.length ? [...S.workouts].reverse().slice(0, 60).map(w => `
@@ -363,6 +364,7 @@ const WVIEWS = {
           <div class="pctl">
             <label>Sets<input type="number" inputmode="numeric" min="1" data-field="psets" data-i="${i}" value="${it.sets}"></label>
             <label>Reps<input data-field="preps" data-i="${i}" value="${esc(it.reps)}"></label>
+            <label>Rest${restSelect('prest', it.rest, i)}</label>
             <button class="icon" data-act="pMove" data-i="${i}" data-n="-1" aria-label="Move up" ${i ? '' : 'disabled'}>↑</button>
             <button class="icon" data-act="pMove" data-i="${i}" data-n="1" aria-label="Move down" ${i < d.items.length - 1 ? '' : 'disabled'}>↓</button>
             <button class="icon" data-act="pRemove" data-i="${i}" aria-label="Remove">✕</button>
@@ -378,7 +380,7 @@ const WVIEWS = {
         <button class="btn">Add</button>
       </form>
     </section>
-    <div class="row"><button class="btn primary grow" data-act="savePlan">Save plan</button><button class="btn" data-act="back">Cancel</button></div>`;
+    <div class="row"><button class="btn primary grow" data-act="saveStart">Save & start</button><button class="btn" data-act="savePlan">Save</button><button class="btn" data-act="back">Cancel</button></div>`;
   },
 
   plan() {
@@ -401,7 +403,7 @@ const WVIEWS = {
     ${p.items.map((it, i) => {
       const e = info(it.ex);
       return `<section class="card">
-        <div class="head"><h3>${i + 1}. ${esc(it.ex)}</h3><span class="tag">${it.sets} × ${esc(it.reps)}</span></div>
+        <div class="head"><h3>${i + 1}. ${esc(it.ex)}</h3><span class="tag">${it.sets} × ${esc(it.reps)}${it.rest == null ? '' : ` · rest ${restName(it.rest)}`}</span></div>
         ${e ? exGuide(e) : '<p class="muted small">Custom exercise, so there\'s no guide for it.</p>'}
       </section>`;
     }).join('')}`;
@@ -429,7 +431,7 @@ const VIEWS = {
       ${S.active ? `<p>In progress: <b>${esc(S.active.name)}</b></p><button class="btn primary" data-act="go" data-tab="workout">Continue</button>`
         : done.length ? done.map(w => `<p>✓ <b>${esc(w.name)}</b> <span class="muted">· ${w.exercises.length} exercises, ${setCount(w)} sets</span></p>`).join('')
           + `<button class="btn" data-act="go" data-tab="workout">Workouts</button>`
-        : `<p class="muted">No workout logged today.</p><button class="btn primary" data-act="go" data-tab="workout">Start a workout</button>`}
+        : `<p class="muted">No workout logged today.</p><button class="btn primary" data-act="startSheet">Start a workout</button>`}
     </section>
     <section class="card">
       <div class="head"><h2>Body weight</h2><button class="btn sm" data-act="weightHistory">History${S.weights.length ? ` (${S.weights.length})` : ''}</button></div>
@@ -468,6 +470,7 @@ const VIEWS = {
         <button class="btn primary" data-act="openProfile">Set up diet profile</button></section>`}
     <section class="card">${macroBars(t, s)}</section>
     ${isToday ? aiFoodCard() : ''}
+    ${favCard()}
     <form data-form="food" class="card grid">
       <input class="s6" name="fname" list="foodlist" placeholder="Food (e.g. Chicken breast 200g)" autocomplete="off" required>
       <select class="s3" name="meal">${MEALS.map(m => `<option ${m === dm ? 'selected' : ''}>${m}</option>`).join('')}</select>
@@ -484,7 +487,8 @@ const VIEWS = {
       return `<section class="card">
         <div class="head"><h3>${m}</h3><span class="muted small">${Math.round(list.reduce((a, e) => a + e.cal, 0))}${mt[m] ? ` / ${mt[m].cal}` : ''} kcal · ${Math.round(list.reduce((a, e) => a + e.p, 0))}${mt[m] ? ` / ${mt[m].p}` : ''} g protein</span></div>
         ${list.map(e => `<div class="item"><div>${esc(e.name)}<div class="muted small">${Math.round(e.cal)} kcal · P ${r1(e.p)} · C ${r1(e.c)} · F ${r1(e.f)}</div></div>
-          <button class="icon" data-act="delFood" data-id="${e.id}" aria-label="Delete">✕</button></div>`).join('')}
+          <span class="nowrap">${favStar(e.name, 'favFood', `data-id="${e.id}"`)}<button class="icon" data-act="delFood" data-id="${e.id}" aria-label="Delete">✕</button></span></div>`).join('')}
+        ${list.length > 1 ? `<button class="btn sm" data-act="favGroup" data-m="${m}">☆ Save this meal as a favourite</button>` : ''}
       </section>`;
     }).join('')}
     ${!entries.length ? `<p class="muted center">Nothing logged ${isToday ? 'today' : 'this day'}.</p>
@@ -570,6 +574,7 @@ function activeView() {
   <section class="card">
     <input class="title-input" data-field="wname" value="${esc(a.name)}" aria-label="Workout name">
     <div class="muted small">Started ${new Date(a.started).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
+    <label class="restline"><span>Rest timer<span class="muted small"> starts when you tick a set</span></span>${restSelect('restDefault', S.settings.rest)}</label>
   </section>
   ${a.exercises.map((e, i) => {
     const last = lastExercise(e.name);
@@ -585,7 +590,7 @@ function activeView() {
         <input type="number" inputmode="numeric" data-field="r" data-i="${i}" data-j="${j}" value="${st.reps ?? ''}" placeholder="${esc(e.reps || '')}" aria-label="Reps">
         <button class="check" data-act="toggleSet" data-i="${i}" data-j="${j}" aria-label="Mark set done">✓</button>
       </div>`).join('')}
-      <div class="row"><button class="btn sm" data-act="addSet" data-i="${i}">+ Set</button>${e.sets.length ? `<button class="btn sm" data-act="rmSet" data-i="${i}">− Set</button>` : ''}</div>
+      <div class="row"><button class="btn sm" data-act="addSet" data-i="${i}">+ Set</button>${e.sets.length ? `<button class="btn sm" data-act="rmSet" data-i="${i}">− Set</button>` : ''}${restSelect('exRest', e.rest, i)}</div>
     </section>`;
   }).join('')}
   <form data-form="addEx" class="card row">
@@ -824,10 +829,22 @@ function saveWeight(date, v) {
 function closeSheet() { $('#sheet').hidden = true; document.body.classList.remove('noscroll'); }
 
 function startWorkout(name, items) {
-  S.active = { id: uid(), date: todayStr(), name, started: Date.now(), exercises: items.map(it => newExercise(it.ex, it.sets, it.reps)) };
+  S.active = { id: uid(), date: todayStr(), name, started: Date.now(), exercises: items.map(it => ({ ...newExercise(it.ex, it.sets, it.reps), ...(it.rest == null ? {} : { rest: it.rest }) })) };
+  closeSheet();
   wv = { v: 'home' };
   tab = 'workout';
   commit(); window.scrollTo(0, 0);
+}
+function persistDraft() { // validate and store the plan being built; null if something is missing
+  const name = draft.name.trim();
+  if (!name) { toast('Give the plan a name'); $('[data-field=pname]').focus(); return null; }
+  if (!draft.items.length) { toast('Add at least one exercise'); return null; }
+  draft.items.forEach(it => { it.sets = Math.max(1, Math.round(num(it.sets)) || 1); it.reps = String(it.reps).trim() || '8-12'; });
+  const plan = { id: draft.id || uid(), name, items: draft.items };
+  const i = S.plans.findIndex(p => p.id === plan.id);
+  if (i >= 0) S.plans[i] = plan; else S.plans.push(plan);
+  draft = null; save();
+  return plan;
 }
 function randomName() {
   const g = planGroups(rnd.items);
@@ -872,16 +889,7 @@ const ACTS = {
     if (j < 0 || j >= it.length) return;
     [it[i], it[j]] = [it[j], it[i]]; render();
   },
-  savePlan: () => {
-    const name = draft.name.trim();
-    if (!name) { toast('Give the plan a name'); $('[data-field=pname]').focus(); return; }
-    if (!draft.items.length) return toast('Add at least one exercise');
-    draft.items.forEach(it => { it.sets = Math.max(1, Math.round(num(it.sets)) || 1); it.reps = String(it.reps).trim() || '8-12'; });
-    const plan = { id: draft.id || uid(), name, items: draft.items };
-    const i = S.plans.findIndex(p => p.id === plan.id);
-    if (i >= 0) S.plans[i] = plan; else S.plans.push(plan);
-    draft = null; save(); wgo({ v: 'plan', id: plan.id }); toast('Plan saved');
-  },
+  savePlan: () => { const plan = persistDraft(); if (plan) { wgo({ v: 'plan', id: plan.id }); toast('Plan saved'); } },
 
   rndGroup: el => {
     const g = el.dataset.v;
@@ -927,7 +935,6 @@ const ACTS = {
     e.sets.push({ weight: p ? p.weight : '', reps: p ? p.reps : '', done: false }); commit();
   },
   rmSet: el => { S.active.exercises[+el.dataset.i].sets.pop(); commit(); },
-  toggleSet: el => { const st = S.active.exercises[+el.dataset.i].sets[+el.dataset.j]; st.done = !st.done; commit(); },
   finish: () => {
     const a = S.active;
     const exercises = a.exercises

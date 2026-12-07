@@ -131,7 +131,7 @@ function renderFlow(keepScroll = true) {
       html += r.meals.map((m, i) => {
         const missing = m.ingredients.filter(x => !x.have);
         return `<div class="mealcard">
-          <div class="head"><h3>${esc(m.name)}</h3><span class="muted small">${m.prep_minutes} min</span></div>
+          <div class="head"><h3>${esc(m.name)}</h3><span class="nowrap muted small">${m.prep_minutes} min ${favStar(m.name, 'favIdea', `data-i="${i}"`)}</span></div>
           <p class="small">${Math.round(m.kcal)} kcal · P ${Math.round(m.protein_g)} g · C ${Math.round(m.carbs_g)} g · F ${Math.round(m.fat_g)} g</p>
           <p class="muted small">${esc(m.why)}</p>
           <div class="small ingr">${m.ingredients.map(x => `<span class="${x.have ? 'have' : 'need'}">${x.have ? '✓' : '+'} ${esc(x.item)} <span class="muted">${esc(x.qty)}</span></span>`).join('')}</div>

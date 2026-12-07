@@ -1,6 +1,6 @@
 // Network-first so updates show up right away; falls back to cache when offline.
-const CACHE = 'fitlog-v8';
-const ASSETS = ['./', './index.html', './styles.css', './exercises.js', './app.js', './meals.js', './ai-providers.js', './ai.js', './manifest.json',
+const CACHE = 'fitlog-v9';
+const ASSETS = ['./', './index.html', './styles.css', './exercises.js', './app.js', './extras.js', './meals.js', './ai-providers.js', './ai.js', './manifest.json',
   './icons/icon.svg'];
 
 self.addEventListener('install', e => {
