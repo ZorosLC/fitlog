@@ -235,12 +235,26 @@ const chips = (list, isOn, act) => `<div class="chips">${list.map(x =>
   `<button class="chip ${isOn(x) ? 'on' : ''}" data-act="${act}" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
 
 /* ---------- UI pieces ---------- */
-function bar(label, val, target, unit = '') {
+/* Line icons (24×24, drawn with currentColor) */
+const ICONS = {
+  home: '<path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z"/>',
+  dumbbell: '<path d="M3 9.5v5M6 7v10M18 7v10M21 9.5v5M6 12h12"/>',
+  food: '<path d="M7 3v8M5 3v4.5a2 2 0 0 0 4 0V3M7 11v10M16.5 21V3c-2 1.2-3 3.8-3 7 0 1.7.9 3 3 3"/>',
+  chart: '<path d="M4 20h16M7 16v-4M12 16V8M17 16v-7"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M5.6 18.4l1.6-1.6M16.8 7.2l1.6-1.6"/>',
+  scale: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 10a3 3 0 0 1 6 0M12 10l1.5-1.5"/>',
+  play: '<path d="M8 5.5v13l10.5-6.5z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  flame: '<path d="M12 21c-3.9 0-6.5-2.6-6.5-6.2 0-3.4 2.6-5.6 3.8-8.8 2.3 1.6 3 3.7 3 5.6 1-.7 1.6-1.9 1.8-3.1 1.9 1.6 3.4 3.9 3.4 6.5 0 3.5-2.6 6-5.5 6z"/>',
+};
+const icon = (n, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]}</svg>`;
+
+function bar(label, val, target, unit = '', cls = 'cal') {
   const pct = target ? Math.min(100, (val / target) * 100) : 0;
-  return `<div class="bar"><div class="bar-top"><span>${label}</span><span>${Math.round(val)}${unit} / ${target}${unit}</span></div>
+  return `<div class="bar ${cls}"><div class="bar-top"><span>${label}</span><span>${Math.round(val)}${unit} / ${target}${unit}</span></div>
     <div class="track"><div class="fill ${target && val > target ? 'over' : ''}" style="width:${pct}%"></div></div></div>`;
 }
-const macroBars = (t, s) => bar('Calories', t.cal, s.cal) + bar('Protein', t.p, s.protein, 'g') + bar('Carbs', t.c, s.carbs, 'g') + bar('Fat', t.f, s.fat, 'g');
+const macroBars = (t, s) => bar('Calories', t.cal, s.cal) + bar('Protein', t.p, s.protein, 'g', 'pro') + bar('Carbs', t.c, s.carbs, 'g', 'carb') + bar('Fat', t.f, s.fat, 'g', 'fat');
 
 function lineChart(pts) {
   if (pts.length < 2) return `<p class="muted small">Log at least two entries to see a chart.</p>`;
@@ -258,6 +272,7 @@ function lineChart(pts) {
   const ticks = [lo + pad, (lo + hi) / 2, hi - pad];
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img">
     ${ticks.map(v => `<line class="grid" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${r1(v)}</text>`).join('')}
+    <path class="area" d="${d} L${xy[xy.length - 1][0].toFixed(1)} ${H - B} L${xy[0][0].toFixed(1)} ${H - B} Z"/>
     <path class="line" d="${d}"/>
     ${pts.length <= 40 ? xy.map(([x, y]) => `<circle class="dot" cx="${x}" cy="${y}" r="3"/>`).join('') : ''}
     <text x="${L}" y="${H - 6}">${shortDate(pts[0].x)}</text>
@@ -284,7 +299,7 @@ const WVIEWS = {
   home() {
     const u = S.settings.unit;
     return `
-    <button class="btn primary block big-start" data-act="startSheet">▶ Start workout</button>
+    <button class="btn primary block big-start" data-act="startSheet">${icon('play', 'fillico')}Start workout</button>
     <div class="tiles">
       <button class="tile" data-act="wgo" data-v="random"><span class="ti">🎲</span>Random workout</button>
       <button class="tile" data-act="newPlan"><span class="ti">＋</span>Build a plan</button>
@@ -417,27 +432,61 @@ const TITLES = { today: 'Today', workout: 'Workout', food: 'Food', progress: 'Pr
 
 const VIEWS = {
   today() {
-    const d = todayStr(), t = dayTotals(d), s = S.settings, left = s.cal - t.cal;
-    const done = S.workouts.filter(w => w.date === d);
-    const lw = latestWeight();
+    const d = todayStr(), t = dayTotals(d), s = S.settings, left = s.cal - t.cal, over = left < 0;
+    const done = S.workouts.filter(w => w.date === d), lw = latestWeight();
+    // calorie ring
+    const R = 54, C = 2 * Math.PI * R, frac = s.cal ? Math.min(1, t.cal / s.cal) : 0;
+    const ring = `<svg class="ring" viewBox="0 0 140 140" role="img" aria-label="${Math.round(t.cal)} of ${s.cal} kcal eaten">
+      <circle class="ring-bg" cx="70" cy="70" r="${R}"/>
+      <circle class="ring-fg ${over ? 'over' : ''}" cx="70" cy="70" r="${R}" stroke-dasharray="${(C * frac).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 70 70)"/>
+      <text x="70" y="70" class="ring-num">${Math.abs(Math.round(left)).toLocaleString()}</text>
+      <text x="70" y="91" class="ring-sub">${over ? 'kcal over' : 'kcal left'}</text></svg>`;
+    const macro = (label, v, goal, cls) => {
+      const rest = Math.round(goal - v);
+      return `<div class="mac ${cls}"><div class="mac-top"><span>${label}</span><b>${Math.abs(rest)}g <small>${rest >= 0 ? 'left' : 'over'}</small></b></div>
+        <div class="track"><div class="fill" style="width:${goal ? Math.min(100, v / goal * 100) : 0}%"></div></div>
+        <div class="mac-sub">${Math.round(v)} / ${goal}g</div></div>`;
+    };
+    // this week, Monday first
+    const wd = (new Date(d + 'T12:00:00').getDay() + 6) % 7, mon = shiftDate(d, -wd);
+    const days = Array.from({ length: 7 }, (_, i) => shiftDate(mon, i));
+    const trained = new Set(S.workouts.map(w => w.date));
+    const weekCount = days.filter(x => trained.has(x)).length;
+    const next = S.plans.length ? S.plans[(S.workouts.length) % S.plans.length] : null;
+    // weight sparkline
+    const ws = S.weights.slice(-10), wv = ws.map(w => w.value);
+    let spark = '';
+    if (ws.length > 1) {
+      const lo = Math.min(...wv), hi = Math.max(...wv), span = hi - lo || 1;
+      const pts = ws.map((w, i) => `${(i * 100 / (ws.length - 1)).toFixed(1)},${(4 + (hi - w.value) * 32 / span).toFixed(1)}`).join(' ');
+      spark = `<svg class="spark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}"/></svg>`;
+    }
+    const wchg = ws.length > 1 ? r1(ws[ws.length - 1].value - ws[0].value) : null;
     return `
-    <section class="card">
-      <div class="big"><span class="num ${left < 0 ? 'neg' : ''}">${Math.abs(Math.round(left))}</span>kcal ${left < 0 ? 'over' : 'left'}</div>
-      ${macroBars(t, s)}
-      <button class="btn" data-act="go" data-tab="food">Log food</button>
+    <section class="card hero">
+      <div class="hero-top">${ring}
+        <div class="macs">${macro('Protein', t.p, s.protein, 'pro')}${macro('Carbs', t.c, s.carbs, 'carb')}${macro('Fat', t.f, s.fat, 'fat')}</div>
+      </div>
+      <div class="hero-foot"><span>Eaten <b>${Math.round(t.cal).toLocaleString()}</b></span><span>Goal <b>${s.cal.toLocaleString()}</b></span>
+        <button class="btn sm" data-act="go" data-tab="food">${icon('plus')}Log food</button></div>
     </section>
+
     <section class="card">
-      <h2>Workout</h2>
-      ${S.active ? `<p>In progress: <b>${esc(S.active.name)}</b></p><button class="btn primary" data-act="go" data-tab="workout">Continue</button>`
-        : done.length ? done.map(w => `<p>✓ <b>${esc(w.name)}</b> <span class="muted">· ${w.exercises.length} exercises, ${setCount(w)} sets</span></p>`).join('')
-          + `<button class="btn" data-act="go" data-tab="workout">Workouts</button>`
-        : `<p class="muted">No workout logged today.</p><button class="btn primary" data-act="startSheet">Start a workout</button>`}
+      <div class="head"><h2>Training</h2><span class="muted small">${weekCount} this week</span></div>
+      <div class="week">${days.map((x, i) => `<div class="wday ${trained.has(x) ? 'on' : ''} ${x === d ? 'today' : ''}"><span>${'MTWTFSS'[i]}</span><i>${trained.has(x) ? '✓' : ''}</i></div>`).join('')}</div>
+      ${S.active ? `<div class="cta"><div><div class="muted small">In progress</div><b>${esc(S.active.name)}</b></div><button class="btn primary" data-act="go" data-tab="workout">Continue</button></div>`
+        : done.length ? `<div class="cta"><div><div class="muted small">Done today</div><b>${done.map(w => esc(w.name)).join(', ')}</b> <span class="muted small">· ${done.reduce((n, w) => n + setCount(w), 0)} sets</span></div><button class="btn" data-act="go" data-tab="workout">View</button></div>`
+        : `<div class="cta"><div><div class="muted small">${next ? 'Up next' : 'Nothing logged today'}</div><b>${next ? esc(next.name) : 'Ready when you are'}</b></div>
+            <button class="btn primary" data-act="${next ? 'startPlan' : 'startSheet'}" ${next ? `data-id="${next.id}"` : ''}>${icon('play', 'fillico')}Start</button></div>
+          ${next ? '<button class="link small" data-act="startSheet">Choose a different workout ›</button>' : ''}`}
     </section>
+
     <section class="card">
-      <div class="head"><h2>Body weight</h2><button class="btn sm" data-act="weightHistory">History${S.weights.length ? ` (${S.weights.length})` : ''}</button></div>
-      ${lw ? `<p>Latest: <b>${r1(lw.value)} ${s.unit}</b> <span class="muted small">(${fmtDate(lw.date)})${weightChange()}</span></p>` : ''}
+      <div class="head"><h2>Body weight</h2><button class="link small" data-act="weightHistory">History ›</button></div>
+      ${lw ? `<div class="wrow"><div><span class="wnum">${r1(lw.value)}</span> <span class="muted">${s.unit}</span>
+          ${wchg !== null ? `<div class="small ${!wchg || !S.profile ? 'muted' : (wchg < 0) === (S.profile.target < lw.value) ? 'down' : 'upn'}">${wchg > 0 ? '+' : ''}${wchg} ${s.unit} since ${shortDate(ws[0].date)}</div>` : `<div class="muted small">${fmtDate(lw.date)}</div>`}</div>${spark}</div>` : ''}
       <form data-form="weight" class="row">
-        <input name="w" type="number" step="0.1" inputmode="decimal" placeholder="Today's weight (${s.unit})" required>
+        <input name="w" type="number" step="0.1" inputmode="decimal" placeholder="Today's weight (${s.unit})" required aria-label="Today's weight">
         <button class="btn primary">Save</button>
       </form>
     </section>`;
@@ -749,6 +798,7 @@ function render() {
   const wt = WTITLES[wv.v];
   $('#title').textContent = fsub ? (fv === 'shop' ? 'Shopping list' : 'Diet profile') : wsub ? (typeof wt === 'function' ? wt() : wt) : TITLES[tab];
   $('#back').hidden = !sub;
+  $('#subtitle').textContent = tab === 'today' ? new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }) : '';
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   $('#view').innerHTML = VIEWS[tab]();
 }
@@ -1089,6 +1139,7 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
 
+document.querySelectorAll('[data-ico]').forEach(el => { el.innerHTML = icon(el.dataset.ico); });
 if (S.routines) { S = normalize(S); save(); }
 render();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
